@@ -2,6 +2,8 @@
 
 Small scripts for working across a folder of sibling git repos.
 
+**New machine?** Follow [SETUP.md](SETUP.md): it installs the tools, signs in to GitHub with an SSH key, clones every repo and builds every `.venv`, on Windows or Linux.
+
 ## sync-check
 
 `sync-check` runs the scripts below against the parent folder in one go: `clone_repos.py` (which asks before cloning any GitHub repo missing from the folder; skipped if `gh` is not installed), then `repo_status.py --fetch`, then asks whether to run `sync_repos.py`, then `install_workspace.py --update`. `-Yes` / `--yes` does not apply to cloning.
