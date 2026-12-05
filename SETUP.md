@@ -1,0 +1,284 @@
+# Setting up a new machine
+
+This guide takes a new Windows or Linux machine to the point where every repo of [github.com/koysor](https://github.com/koysor) that you can access is cloned, every `.venv` is built, every check passes, and you can commit and push without typing a password.
+
+It is written for an agent such as Claude Code to follow step by step, with a person on hand for the few steps that need one. Every step says how to tell it is already done, so the guide can be re-run safely on a machine that is half set up.
+
+## At a glance
+
+| | |
+|---|---|
+| **End state** | git, GitHub CLI, uv, Python 3.14 and Claude Code installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **Time** | About 20–30 minutes, most of it downloads |
+| **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
+| **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
+| **Golden rule** | Never copy a `.venv` folder from another machine. It holds platform-specific executables; `uv sync` rebuilds it in seconds |
+
+**For the agent.** Work through the steps in order. After each one, run its **Check** and do not move on until it passes. When a step says **Ask the person**, stop and ask. Commands that open a browser or ask questions in the terminal (`gh auth login`, `claude`) cannot be answered through a non-interactive shell: ask the person to run them, in Claude Code by typing `!` followed by the command. Finish with the summary in [step 11](#11-final-check).
+
+Commands are given for **Windows** (PowerShell) and **Linux** (bash, with `apt` for Debian and Ubuntu; use the equivalent package manager elsewhere).
+
+## How to start
+
+The person installs Claude Code first (step 2 has the one-line installer), opens it in any folder, and says:
+
+> Set up this machine by following https://github.com/koysor/repo-tools/blob/main/SETUP.md
+
+## 1. Before leaving the old machine (optional)
+
+Skip this on a first machine. Otherwise, on the old machine, from the repos folder:
+
+1. **Make sure everything is pushed.** `uv run --project repo-tools repo-tools/repo_status.py --fetch --root .` must report every repo as clean, with no unpushed commits and no stashes. Commit and push, or deliberately drop, anything it lists.
+2. **Find local-only files.** In each repo, `git status --ignored --short` lists ignored files. Most are rebuildable (`.venv`, caches); copy anything that is not, such as a `.env` file or local data.
+3. **Copy the files no git repo holds:**
+   - `CLAUDE.private.md` in the repos folder, if it exists: guidance about private repos that `install_workspace.py` appends to the repos folder's `CLAUDE.md`.
+   - Claude Code's memory for the repos folder: `~/.claude/projects/<folder named after the repos path>/memory/`. On the new machine it goes in the folder named after the new path (for example `C--Repos` for `C:\Repos`, `-home-<user>-repos` for `~/repos`), which appears once Claude Code has been opened there.
+
+## 2. Install the core tools
+
+**Check first:** `git --version` (2.21 or newer), `gh --version`, `uv --version`, `claude --version`. Install only what is missing.
+
+### Windows
+
+```powershell
+winget install --id Git.Git -e --source winget          # Git for Windows: git, Git Bash, OpenSSH
+winget install --id GitHub.cli -e --source winget       # gh
+winget install --id astral-sh.uv -e --source winget     # uv
+irm https://claude.ai/install.ps1 | iex                 # Claude Code (or: winget install Anthropic.ClaudeCode)
+```
+
+winget does not update the `PATH` of terminals that are already open. Reload it in the current PowerShell:
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+```
+
+**Restart Claude Code after installing Git for Windows.** Without Git Bash, Claude Code falls back to PowerShell for its shell; with it, Claude Code uses Bash, which the repos' `.sh` scripts and guidance assume.
+
+### Linux (Debian, Ubuntu)
+
+```bash
+sudo apt update && sudo apt install -y git curl openssh-client
+
+# gh, from GitHub's official apt repository
+(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) \
+  && sudo mkdir -p -m 755 /etc/apt/keyrings \
+  && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+  && cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null \
+  && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+  && sudo mkdir -p -m 755 /etc/apt/sources.list.d \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
+  && sudo apt update \
+  && sudo apt install gh -y
+
+curl -LsSf https://astral.sh/uv/install.sh | sh          # uv
+curl -fsSL https://claude.ai/install.sh | bash            # Claude Code
+```
+
+uv and Claude Code install into `~/.local/bin`. If `uv` or `claude` is not found afterwards, open a new shell or run `export PATH="$HOME/.local/bin:$PATH"`.
+
+### Python
+
+```bash
+uv python install 3.14
+```
+
+uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
+
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14` and `claude --version` all succeed.
+
+## 3. CLI tools for GitHub workflows
+
+The repos run their CI on GitHub Actions and are maintained through pull requests, so these command-line tools matter:
+
+| Tool | Needed? | What it is for | Install |
+|---|---|---|---|
+| **gh** (GitHub CLI) | Required | Pull requests (`gh pr create`, `gh pr checks --watch`, `gh pr merge --squash`), Actions runs (`gh run list`, `gh run watch`, `gh run view --log-failed`, `gh workflow run` for manual-only workflows), and the GitHub side of `clone_repos.py`, `review_prs.py` and `repo_status.py --ci` | Step 2 |
+| **uvx** (comes with uv) | Required | Runs Python CLIs on demand with nothing to install: `uvx pre-commit`, `uvx --from shellcheck-py shellcheck`, `uvx ruff` | Step 2 |
+| **jq** | Optional | Filtering JSON from `gh ... --json`; gh's own `-q` covers most uses | Windows `winget install --id jqlang.jq -e`; Linux `sudo apt install -y jq` |
+| **actionlint** | Optional | Lints `.github/workflows/*.yml` before pushing, catching mistakes that would otherwise only show up as a failed run | Windows `winget install --id rhysd.actionlint -e`; Linux: the release binary from [rhysd/actionlint](https://github.com/rhysd/actionlint/releases) |
+| **Docker** | Optional | Only for building a repo's container images locally; CI builds them otherwise | Windows `winget install --id Docker.DockerDesktop -e`; Linux: [Docker Engine for your distribution](https://docs.docker.com/engine/install/) |
+
+**gh token scopes.** gh's token needs `repo`, `read:org` and `workflow`. **Without `workflow`, GitHub rejects any push that changes a file in `.github/workflows/`**, which includes merging Dependabot's GitHub Actions updates locally. gh asks for `repo` and `read:org` by default but not `workflow`, so the login command in the next step adds it with `--scopes workflow`. To add it to an existing login:
+
+```bash
+gh auth refresh -h github.com -s workflow
+```
+
+**Check** (after step 4): `gh auth status` lists `repo`, `read:org` and `workflow`, and `gh run list -R koysor/repo-tools --limit 1` and `gh pr list -R koysor/repo-tools` both work.
+
+## 4. Sign in to GitHub with an SSH key
+
+One command signs in gh, creates an SSH key, uploads it to your GitHub account and tells gh to use SSH for git, so pushing never asks for a password.
+
+**Check first:** if `gh auth status` already shows `Git operations protocol: ssh` and `ssh -T git@github.com` says "successfully authenticated", skip this step.
+
+**Ask the person** whether they want a passphrase on the new SSH key. A passphrase protects the key if the machine is lost, at the cost of setting up the SSH agent below.
+
+**Ask the person to run** (it opens a browser):
+
+```bash
+gh auth login --hostname github.com --git-protocol ssh --scopes workflow --web
+```
+
+When gh asks, choose **Generate a new SSH key** (or an existing key, if this machine has one) and **upload it to your GitHub account**. The key title can be the machine's name.
+
+**Trust GitHub's host key** once, so git never stops to ask later. The sync scripts run git without a terminal, so a host-key question would make them fail instead of asking:
+
+```bash
+ssh -o StrictHostKeyChecking=accept-new -T git@github.com
+```
+
+It prints `Hi <username>! You've successfully authenticated, but GitHub does not provide shell access.` and exits with code 1; that is success. The fingerprint it records should match one of [GitHub's published SSH key fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+
+### Only if the key has a passphrase
+
+Load it into the SSH agent once per login, so git does not ask for the passphrase on every push.
+
+Windows (from an administrator PowerShell, once):
+
+```powershell
+Get-Service ssh-agent | Set-Service -StartupType Automatic
+Start-Service ssh-agent
+ssh-add $env:USERPROFILE\.ssh\id_ed25519
+git config --global core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe"   # make git use the same agent
+```
+
+Linux: most desktops (GNOME, KDE) unlock the key with the login keyring. Otherwise run `eval "$(ssh-agent -s)" && ssh-add ~/.ssh/id_ed25519` at the start of a session.
+
+**Check:** `gh auth status` shows `Git operations protocol: ssh` and the three scopes from step 3, and `ssh -T git@github.com` greets the right username.
+
+## 5. Configure git
+
+**Ask the person** which name and email to put on commits. Suggest GitHub's private noreply address, which keeps their real email out of public history. It is `<id>+<login>@users.noreply.github.com`, built from the two values these print:
+
+```bash
+gh api user -q .id
+gh api user -q .login
+```
+
+Then:
+
+```bash
+git config --global user.name "<name>"
+git config --global user.email "<email>"
+git config --global init.defaultBranch main
+git config --global pull.rebase true
+```
+
+Windows only, because some repos have deep folder paths:
+
+```powershell
+git config --global core.longpaths true
+```
+
+Leave `core.autocrlf` at the installer's default. A repo whose `.gitattributes` has `*.sh text eol=lf` keeps its shell scripts LF on Windows, as Git Bash needs. Not every repo has that rule yet; if a `.sh` script fails in Git Bash with `$'\r': command not found`, see [Troubleshooting](#troubleshooting).
+
+**Check:** `git config --global user.name` and `git config --global user.email` print what the person chose.
+
+## 6. Create the repos folder and clone repo-tools
+
+The repos live side by side in one plain folder, which is not itself a git repo. The usual locations are `C:\Repos` on Windows and `~/repos` on Linux. Any folder works, because the tools find their sibling repos from wherever repo-tools is.
+
+```powershell
+# Windows
+New-Item -ItemType Directory -Force C:\Repos | Out-Null
+Set-Location C:\Repos
+gh repo clone koysor/repo-tools
+```
+
+```bash
+# Linux
+mkdir -p ~/repos && cd ~/repos
+gh repo clone koysor/repo-tools
+```
+
+**Check:** `git -C repo-tools remote get-url origin` starts with `git@github.com:`. If it starts with `https://`, gh is not set to SSH: run `gh config set git_protocol ssh`, then `git -C repo-tools remote set-url origin git@github.com:koysor/repo-tools.git`. This matters because the next step clones every other repo with the same protocol as repo-tools.
+
+## 7. Clone every other repo
+
+From the repos folder:
+
+```bash
+uv run --project repo-tools repo-tools/clone_repos.py --root . --yes
+```
+
+`clone_repos.py` lists the owner's repos with `gh repo list koysor` (archived repos and forks left out), clones each missing one next to repo-tools using SSH, and never touches a repo that is already there. GitHub only lists the private repos the signed-in account can see, so one command covers both cases: with access, everything is cloned; without it, the public repos are.
+
+**Check:** `uv run --project repo-tools repo-tools/clone_repos.py --root . --check` says every repo is cloned.
+
+## 8. Build every virtual environment
+
+```bash
+uv run --project repo-tools repo-tools/check_all.py --root .
+```
+
+For each repo with a `pyproject.toml`, this runs `uv sync --locked`, which creates `.venv` with the Python version the repo asks for and exactly the packages in `uv.lock`. Then it runs lint, format, type checks and tests, and prints one pass/fail table. A first run takes a few minutes while packages download.
+
+On Windows each `.venv` gets a `Scripts\` folder of `.exe` launchers. If Windows Application Control blocks one (`os error 4551`), run the tool as a module instead: `uv run python -m pytest` rather than `uv run pytest`. `check_all.py` already does this.
+
+**Check:** every cell of the table says `pass` or `-` (a step that does not apply to that repo), and the exit code is 0.
+
+## 9. Set up the Claude Code workspace
+
+If the person has not signed in to Claude Code yet, **ask them to run** `claude` once and sign in.
+
+If you copied `CLAUDE.private.md` from the old machine in step 1, put it in the repos folder first. Then, from the repos folder:
+
+```bash
+uv run --project repo-tools repo-tools/install_workspace.py --update
+```
+
+This writes the repos folder's `CLAUDE.md` (the shared guidance for working across the repos) and installs the `koysor-skills` Claude Code plugin at user scope. See [README.md](README.md#machine-setup-install_workspacepy) for details. Put back the Claude Code memory folder from step 1 too, if you copied it.
+
+**Check:** `uv run --project repo-tools repo-tools/install_workspace.py --check` exits 0.
+
+## 10. Per-repo extras
+
+Some repos need one-time setup that only makes sense inside them. **Read the `README.md` and `CLAUDE.md` of every cloned repo** and carry out anything they list for a new clone. Typical examples:
+
+- a one-time script or git setting that turns on the repo's own git hooks;
+- a system tool the repo's scripts call, such as Docker;
+- environment variables for running an app locally.
+
+Then turn on pre-commit hooks in each repo that has a `.pre-commit-config.yaml`:
+
+```bash
+uvx pre-commit install
+```
+
+If pre-commit refuses because `core.hooksPath` is set, leave it: that repo runs its own hooks instead.
+
+On Windows, run a repo's `launch_*.sh` scripts from Git Bash (Claude Code's Bash tool), or use the `uv run ...` command inside them directly.
+
+**Check:** each repo's one-time steps are done, and `git config --get core.hooksPath` or the presence of `.git/hooks/pre-commit` shows that hooks are enabled where the repo expects them.
+
+## 11. Final check
+
+Run these from the repos folder. Each one proves a different part of the setup:
+
+| Command | Proves | Expect |
+|---|---|---|
+| `.\repo-tools\sync-check.cmd -Yes` (Windows) or `repo-tools/sync-check.sh --yes` (Linux) | Every repo cloned, fetched and up to date; workspace and plugin current | Every line `[ok]` |
+| `uv run --project repo-tools repo-tools/check_conventions.py --root .` | Each repo follows the shared conventions | Exit 0 |
+| `uv run --project repo-tools repo-tools/repo_status.py --root . --ci` | gh can read every repo's GitHub Actions results | All clean; CI passing |
+| `uv run --project repo-tools repo-tools/review_prs.py --check --root .` | gh can read every repo's pull requests and checks | Runs without a "Needs attention" error (open PRs are fine) |
+| `git -C repo-tools push --dry-run` | Pushing works over SSH without a password | `Everything up-to-date` |
+
+Then report to the person in a short table: the tools and versions installed, how many repos were cloned, the `check_all.py` result, and anything skipped or left for them to do.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `Permission denied (publickey)` | The SSH key is not on GitHub or not loaded. `gh ssh-key list` should show this machine's key; if not, `gh ssh-key add ~/.ssh/id_ed25519.pub --title "<machine>"`. With a passphrase, check `ssh-add -l` lists the key |
+| `Host key verification failed` from a script | GitHub's host key is not trusted yet. Run the `ssh -o StrictHostKeyChecking=accept-new -T git@github.com` command from step 4 |
+| A push touching `.github/workflows/` is rejected | The gh token lacks the `workflow` scope: `gh auth refresh -h github.com -s workflow` |
+| Fewer repos cloned than expected | The signed-in account cannot see the others. That is expected for private repos without access. `gh auth status` shows which account is signed in |
+| Port 22 is blocked (company or public Wi-Fi) | Use SSH over port 443. Add to `~/.ssh/config`: `Host github.com` / `Hostname ssh.github.com` / `Port 443` / `User git` (one per line) |
+| An older clone still uses HTTPS | `git -C <repo> remote set-url origin git@github.com:koysor/<repo>.git` |
+| `uv sync --locked` fails | `uv.lock` no longer matches `pyproject.toml`, usually because the clone is behind. Pull first (`sync-check`); if it still fails, the repo itself needs a fixed lock file |
+| `os error 4551` on Windows | Application Control blocked a `.venv\Scripts\*.exe` launcher. Use `uv run python -m <tool>` |
+| `uv` or `claude` not found right after installing | `PATH` is stale. Windows: the `$env:Path` line in step 2; Linux: open a new shell |
+| `$'\r': command not found` when running a `.sh` script in Git Bash | The script was checked out with Windows line endings because the repo's `.gitattributes` has no `*.sh text eol=lf` rule. Add that rule to the repo's `.gitattributes` and commit it, then delete the script and run `git checkout -- <script>` to get it back with LF endings |
+| `python3` runs an old Python | Expected: the system Python is not used. Always go through `uv run`, which uses the version each repo asks for |
