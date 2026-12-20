@@ -190,7 +190,7 @@ uv run review_prs.py                  # report, then prompt per PR (default no)
 uv run review_prs.py --check          # report only; never merges
 uv run review_prs.py --yes            # merge every PR recommended for merge, without asking
 uv run review_prs.py --json           # report as JSON; never merges
-uv run review_prs.py --merge maths-python#9@<head sha> ...   # merge exactly these
+uv run review_prs.py --merge maths-python#9@<head sha> ...   # merge exactly these (sha may be shortened to 7+ hex digits)
 uv run review_prs.py --max-files 0    # list every changed file (default: 10 per PR)
 uv run review_prs.py --root PATH      # scan PATH instead of this repo's parent (bare --root: the parent)
 ```
