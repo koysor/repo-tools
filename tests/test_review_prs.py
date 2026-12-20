@@ -590,6 +590,22 @@ def test_merge_requested_refuses_moved_head(root):
     assert "new commits since review" in "".join(chunks)
 
 
+def test_merge_requested_accepts_short_sha(root):
+    gh = FakeGh(views={("koysor/alpha", 1): [pr_data(1)]})
+    chunks, out = collect()
+    assert merge_requested(root, [f"alpha#1@{SHA[:7].upper()}"], gh, out) == 0
+    assert gh.merges[0][-1] == SHA  # gh still gets the full head sha
+    assert "alpha#1: merged" in "".join(chunks)
+
+
+def test_merge_requested_refuses_moved_head_with_short_sha(root):
+    gh = FakeGh(views={("koysor/alpha", 1): [pr_data(1, headRefOid=OTHER_SHA)]})
+    chunks, out = collect()
+    assert merge_requested(root, [f"alpha#1@{SHA[:7]}"], gh, out) == 1
+    assert not gh.merges
+    assert "new commits since review" in "".join(chunks)
+
+
 def test_merge_requested_refuses_blocked_pr(root):
     gh = FakeGh(views={("koysor/alpha", 1): [pr_data(1, mergeable="CONFLICTING")]})
     chunks, out = collect()
@@ -603,6 +619,7 @@ def test_merge_requested_refuses_blocked_pr(root):
     [
         ("alpha#1", "expected REPO#NUMBER@"),
         ("alpha#1@abc123", "expected REPO#NUMBER@"),
+        (f"alpha#1@{SHA}a", "expected REPO#NUMBER@"),
         (f"nope#1@{SHA}", "no repo 'nope'"),
     ],
 )

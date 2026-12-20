@@ -67,7 +67,10 @@ GITHUB_REMOTE = re.compile(
     r"^(?:https?://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])"
     r"(?P<slug>[\w.-]+/[\w.-]+?)(?:\.git)?/?$"
 )
-MERGE_REF = re.compile(r"^(?P<repo>[^#@\s]+)#(?P<number>\d+)@(?P<sha>[0-9a-fA-F]{40})$")
+# SHA may be abbreviated, like git's short ids: at least 7 hex digits.
+MERGE_REF = re.compile(
+    r"^(?P<repo>[^#@\s]+)#(?P<number>\d+)@(?P<sha>[0-9a-fA-F]{7,40})$"
+)
 
 GREEN = "32"
 YELLOW = "33"
@@ -557,7 +560,11 @@ def merge_requested(
         match = MERGE_REF.match(ref)
         if not match:
             outcomes.append(
-                Outcome(ref, Result.SKIPPED, "expected REPO#NUMBER@<40-char head sha>")
+                Outcome(
+                    ref,
+                    Result.SKIPPED,
+                    "expected REPO#NUMBER@<head sha, 7-40 hex digits>",
+                )
             )
             continue
         name, number, sha = match["repo"], int(match["number"]), match["sha"].lower()
@@ -574,7 +581,7 @@ def merge_requested(
         except (RepoError, GhError, KeyError, TypeError, ValueError) as exc:
             outcomes.append(Outcome(label, Result.FAILED, str(exc)))
             continue
-        if pr.head_sha.lower() != sha:
+        if not pr.head_sha.lower().startswith(sha):
             outcomes.append(
                 Outcome(label, Result.SKIPPED, "new commits since review; review again")
             )
@@ -585,7 +592,9 @@ def merge_requested(
                 Outcome(label, Result.SKIPPED, "; ".join(assessment.reasons), pr.url)
             )
             continue
-        outcomes.append(merge_pr(pr, gh, sha))
+        # Pass the full head sha: --match-head-commit needs it, and it is the
+        # commit just checked against the (possibly abbreviated) reviewed sha.
+        outcomes.append(merge_pr(pr, gh, pr.head_sha))
     out(render_summary(outcomes))
     return 0 if all(o.result is Result.MERGED for o in outcomes) else 1
 
@@ -694,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
         nargs="+",
         metavar="REPO#N@SHA",
         help="merge exactly these PRs, if their head is still SHA and they are "
-        "not blocked (SHA is the merge_arg from --json)",
+        "not blocked (SHA is the merge_arg from --json, or its first 7+ hex digits)",
     )
     parser.add_argument(
         "--max-files",
