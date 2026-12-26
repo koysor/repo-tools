@@ -48,6 +48,7 @@ def make_repo(
     ci: bool = True,
     dependabot: bool = True,
     pre_commit: bool = True,
+    install_hook: bool = True,
     readme: bool = True,
     extra: str = "",
 ) -> Path:
@@ -72,6 +73,10 @@ def make_repo(
             (path / ".github" / "dependabot.yml").write_text("version: 2\n")
         if pre_commit:
             (path / ".pre-commit-config.yaml").write_text("repos: []\n")
+            if install_hook:
+                hooks = path / ".git" / "hooks"
+                hooks.mkdir(parents=True, exist_ok=True)
+                (hooks / "pre-commit").write_text("#!/bin/sh\n")
     return path
 
 
@@ -306,3 +311,22 @@ def test_main_prints_report(tmp_path, capsys):
 
 def test_main_rejects_missing_root(tmp_path):
     assert main(["--root", str(tmp_path / "missing")]) == 2
+
+
+def test_uninstalled_pre_commit_hook_warns(tmp_path):
+    path = make_repo(tmp_path, "app", install_hook=False)
+    report = check_repo(path, [path])
+    result = report.get("pre-commit")
+    assert result is not None
+    assert result.status is Status.WARN
+    assert "hook is not installed" in result.detail
+    assert not report.failed
+
+
+def test_json_output(tmp_path, capsys):
+    make_repo(tmp_path, "good")
+    assert main(["--root", str(tmp_path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["repos"][0]["name"] == "good"
+    assert data["repos"][0]["failed"] is False
+    assert data["repos"][0]["checks"]["readme"]["status"] == "ok"

@@ -22,7 +22,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from review_prs import GhError, GhRunner, gh_json, repo_slug, run_gh
-from sync_repos import RepoError, add_root_argument, discover_repos, run_git
+from sync_repos import (
+    RepoError,
+    UvRunner,
+    add_root_argument,
+    discover_repos,
+    run_git,
+    run_uv_sync,
+)
 
 CLONE_TIMEOUT = 600
 REPO_LIMIT = 1000
@@ -88,9 +95,11 @@ def clone_missing(
     check: bool,
     assume_yes: bool,
     ssh: bool,
+    uv_sync: bool = False,
     gh: GhRunner = run_gh,
     ask: Callable[[str], str] = input,
     out: Callable[[str], None] = print,
+    uv_runner: UvRunner = run_uv_sync,
 ) -> int:
     """List, report and clone; returns the process exit code."""
     repos = remote_repos(owner, gh, ssh)
@@ -130,7 +139,16 @@ def clone_missing(
             out(f"{repo.name}: clone failed: {reason}")
             failed = True
     if needs_sync:
-        out(f"Run `uv sync` in: {', '.join(needs_sync)}")
+        if uv_sync:
+            for name in needs_sync:
+                sync_error = uv_runner(root / name)
+                if sync_error is None:
+                    out(f"{name}: uv sync ok")
+                else:
+                    out(f"{name}: uv sync failed: {sync_error}")
+                    failed = True
+        else:
+            out(f"Run `uv sync` in: {', '.join(needs_sync)}")
     return 1 if failed or blocked else 0
 
 
@@ -151,9 +169,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--yes", action="store_true", help="clone every missing repo without asking"
     )
+    parser.add_argument(
+        "--uv-sync",
+        action="store_true",
+        help="run 'uv sync' in cloned repos that have a pyproject.toml",
+    )
     args = parser.parse_args(argv)
 
-    for tool in ("git", "gh"):
+    for tool in ("git", "gh", *(["uv"] if args.uv_sync else [])):
         if shutil.which(tool) is None:
             print(f"clone_repos: {tool} was not found on PATH", file=sys.stderr)
             return 2
@@ -172,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
             check=args.check or not (interactive or args.yes),
             assume_yes=args.yes,
             ssh=uses_ssh(THIS_REPO),
+            uv_sync=args.uv_sync,
         )
     except (GhError, RepoError) as exc:
         print(f"clone_repos: {exc}", file=sys.stderr)

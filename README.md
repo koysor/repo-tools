@@ -6,28 +6,31 @@ Small scripts for working across a folder of sibling git repos.
 
 ## sync-check
 
-`sync-check` runs the scripts below against the parent folder in one go: `clone_repos.py` (which asks before cloning any GitHub repo missing from the folder; skipped if `gh` is not installed), then `repo_status.py --fetch`, then asks whether to run `sync_repos.py`, then `install_workspace.py --update`. `-Yes` / `--yes` does not apply to cloning.
+`sync-check` runs the scripts below against the parent folder in one go: `clone_repos.py` (which asks before cloning any GitHub repo missing from the folder; skipped if `gh` is not installed), then `repo_status.py --fetch`, then asks whether to run `sync_repos.py --no-fetch`, then `install_workspace.py --update`. `-Yes` / `--yes` does not apply to cloning. Pass `-Ci` / `--ci` to include GitHub Actions CI status, `-UvSync` / `--uv-sync` to run `uv sync` in cloned or updated repos when dependencies changed, and `-Autostash` / `--autostash` to pass `--autostash` to `sync_repos.py`.
 
 ```powershell
 # Windows, from the repos folder
-.\repo-tools\sync-check.cmd        # or sync-check.ps1
-.\repo-tools\sync-check.ps1 -Yes   # sync without any prompt (passes --yes to sync_repos.py)
+.\repo-tools\sync-check.cmd                     # or sync-check.ps1
+.\repo-tools\sync-check.ps1 -Yes -Ci -UvSync   # sync without prompting, include CI, and update .venvs
 ```
 
 ```bash
 # Linux / macOS, from anywhere
 repo-tools/sync-check.sh
-repo-tools/sync-check.sh --yes    # sync without any prompt (passes --yes to sync_repos.py)
+repo-tools/sync-check.sh --yes --ci --uv-sync  # sync without prompting, include CI, and update .venvs
 ```
 
 Without an interactive console it skips the sync prompt and does not sync unless `-Yes` / `--yes` is given. On an interactive console or terminal, both `sync-check.ps1` and `sync-check.sh` end with a completion animation listing what each step did (status checked, synced or skipped, workspace updated, or which step failed), then wait for a key press so a double-clicked window stays open. Both exit with `install_workspace.py`'s exit code. To keep running `.\sync-check.cmd` from the repos folder itself, add a forwarder there containing `@call "%~dp0repo-tools\sync-check.cmd" %*`.
 
 ## repo_status.py
 
-Shows detailed git status for every git repo next to this one, without changing anything: branch, ahead/behind the upstream, staged, unstaged, untracked and conflicted files, stashes, any rebase/merge left half-finished, and the last commit. Clean repos are listed by name on one line, annotated when clean cannot be taken at face value (detached HEAD, no upstream, upstream gone, stashes).
+Shows detailed git status for every git repo next to this one, without changing anything: branch, ahead/behind the upstream, staged, unstaged, untracked and conflicted files, diffstat for tracked edits, stashes, any rebase/merge left half-finished, and the last commit. Clean repos are listed by name on one line, annotated when clean cannot be taken at face value (detached HEAD, no upstream, upstream gone, stashes).
 
 ```bash
 uv run repo_status.py                # report from the last fetch
+uv run repo_status.py --repo app     # one repo; repeat --repo for more
+uv run repo_status.py --dirty        # show only repos with uncommitted changes
+uv run repo_status.py --json         # machine-readable JSON report
 uv run repo_status.py --fetch        # fetch first so ahead/behind is current
 uv run repo_status.py --max-files 0  # list every file (default: 10 per category)
 uv run repo_status.py --root PATH    # scan PATH instead of this repo's parent (bare --root: the parent)
@@ -59,6 +62,9 @@ Runs lint, format, type checks and tests in every sibling repo with a `pyproject
 ```bash
 uv run check_all.py                        # every repo, every step
 uv run check_all.py --repo quant-finance   # one repo; repeat --repo for more
+uv run check_all.py --dirty                # only repos with uncommitted edits or unpushed commits
+uv run check_all.py --no-sync              # skip uv sync --locked and run checks directly
+uv run check_all.py --json                 # machine-readable JSON report
 uv run check_all.py --steps lint,types     # a subset of lint,format,types,tests
 uv run check_all.py --jobs 1               # one repo at a time (default: 4 at once)
 uv run check_all.py --timeout 300          # seconds per step (default: 900)
@@ -104,6 +110,7 @@ Checks every git repo in the parent folder against the shared conventions in `wo
 ```bash
 uv run check_conventions.py                   # every repo
 uv run check_conventions.py --repo maths-python  # one repo; repeat --repo for more
+uv run check_conventions.py --json            # machine-readable JSON report
 uv run check_conventions.py --root PATH       # scan PATH instead of this repo's parent
 ```
 
@@ -114,7 +121,7 @@ uv run check_conventions.py --root PATH       # scan PATH instead of this repo's
 | `lock` | repos with a `pyproject.toml` | `uv.lock` exists and is committed |
 | `ci` | repos with a `pyproject.toml` | `.github/workflows` has a `.yml` or `.yaml` workflow |
 | `dependabot` | repos with a `pyproject.toml` | `.github/dependabot.yml` exists |
-| `pre-commit` | repos with a `pyproject.toml` | `.pre-commit-config.yaml` exists; missing is a warning, not a failure, since no convention requires it |
+| `pre-commit` | repos with a `pyproject.toml` | `.pre-commit-config.yaml` exists and its git hook is installed (missing config or uninstalled hook is a warning, not a failure) |
 | `standalone` | repos whose `pyproject.toml` sets `[tool.repo-tools.conventions] standalone = true` | no `.py` file or notebook code cell imports a sibling repo's package, and `pyproject.toml` does not depend on a sibling project. A sibling package is a `src/` folder with an `__init__.py`, or a project name with dashes as underscores. Hidden folders such as `.venv` are skipped |
 
 Exit codes: 0 no failures (warnings allowed), 1 at least one check failed, 2 `--repo` named an unknown repo, `--root` is not a folder, or git is missing. A cell shows `-` where a check does not apply.
@@ -127,13 +134,14 @@ Clones the GitHub repos that are missing from the repos folder, for example on a
 uv run clone_repos.py                  # list, ask, clone
 uv run clone_repos.py --check          # report only; exit 1 if any repo is missing
 uv run clone_repos.py --yes            # clone without asking
+uv run clone_repos.py --uv-sync        # run uv sync in cloned repos with pyproject.toml
 uv run clone_repos.py --owner NAME     # another GitHub user or organisation
 uv run clone_repos.py --root PATH      # clone into PATH instead of this repo's parent
 ```
 
 - The owner defaults to the owner of repo-tools' `origin`, and clones use the same protocol (ssh or https) as that `origin`.
 - An existing repo is never touched. A folder with a missing repo's name that is not a git repo is reported and left alone.
-- After cloning, it lists the clones that have a `pyproject.toml`, which need `uv sync`.
+- After cloning, it lists the clones that have a `pyproject.toml` that need `uv sync` (or runs `uv sync` automatically with `--uv-sync`).
 - Without a terminal the script behaves like `--check` unless `--yes` is given. It needs `gh`, logged in with `gh auth login`, and reuses the gh plumbing in `review_prs.py`.
 
 Exit codes: 0 nothing missing, or everything cloned; 1 `--check` found a missing repo, you declined, a clone failed, or a folder was in the way; 2 git or gh is missing, `gh` failed (for example, not logged in), or the owner could not be worked out from `origin`.
@@ -143,11 +151,15 @@ Exit codes: 0 nothing missing, or everything cloned; 1 `--check` found a missing
 Checks every git repo next to this one for commits that exist on the remote but not locally, shows what is incoming, and offers to rebase onto the incoming commits.
 
 ```bash
-uv run sync_repos.py              # fetch, report, then prompt per repo
-uv run sync_repos.py --check      # report only; exit 1 if any repo is behind
-uv run sync_repos.py --yes        # pull every eligible repo without asking
-uv run sync_repos.py --root PATH  # scan PATH instead of this repo's parent (bare --root: the parent)
-uv run sync_repos.py --no-fetch   # compare against the last fetch
+uv run sync_repos.py                  # fetch, report, then prompt per repo
+uv run sync_repos.py --repo app       # one repo; repeat --repo for more
+uv run sync_repos.py --check          # report only; exit 1 if any repo is behind
+uv run sync_repos.py --yes            # pull every eligible repo without asking
+uv run sync_repos.py --autostash      # temporarily stash uncommitted edits around rebase
+uv run sync_repos.py --uv-sync        # run uv sync when pyproject.toml or uv.lock changed
+uv run sync_repos.py --cleanup-gone   # offer to switch clean gone-upstream branches to default and delete with -d
+uv run sync_repos.py --root PATH      # scan PATH instead of this repo's parent (bare --root: the parent)
+uv run sync_repos.py --no-fetch       # compare against the last fetch
 ```
 
 It works from anywhere with `uv run --project <path to repo-tools> sync_repos.py`.
@@ -187,6 +199,7 @@ Lists the open pull requests of every sibling repo whose `origin` is on GitHub, 
 
 ```bash
 uv run review_prs.py                  # report, then prompt per PR (default no)
+uv run review_prs.py --repo app       # one repo; repeat --repo for more
 uv run review_prs.py --check          # report only; never merges
 uv run review_prs.py --yes            # merge every PR recommended for merge, without asking
 uv run review_prs.py --json           # report as JSON; never merges

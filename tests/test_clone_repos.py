@@ -200,3 +200,44 @@ def test_uses_ssh(tmp_path, url, ssh):
     if url:
         git(tmp_path, "remote", "add", "origin", url)
     assert uses_ssh(tmp_path) is ssh
+
+
+def test_uv_sync_runs_for_cloned_python_repos(root, tmp_path):
+    app = make_remote(tmp_path, "app", pyproject=True)
+    notes = make_remote(tmp_path, "notes", pyproject=False)
+    gh = FakeGh([entry("app", str(app)), entry("notes", str(notes))])
+    synced: list[Path] = []
+    lines: list[str] = []
+    code = clone_missing(
+        root,
+        "me",
+        check=False,
+        assume_yes=True,
+        ssh=False,
+        uv_sync=True,
+        gh=gh,
+        out=lines.append,
+        uv_runner=lambda p: synced.append(p) or None,
+    )
+    assert code == 0
+    assert synced == [root / "app"]
+    assert "app: uv sync ok" in lines
+
+
+def test_uv_sync_failure_returns_one(root, tmp_path):
+    app = make_remote(tmp_path, "app", pyproject=True)
+    gh = FakeGh([entry("app", str(app))])
+    lines: list[str] = []
+    code = clone_missing(
+        root,
+        "me",
+        check=False,
+        assume_yes=True,
+        ssh=False,
+        uv_sync=True,
+        gh=gh,
+        out=lines.append,
+        uv_runner=lambda _: "failed",
+    )
+    assert code == 1
+    assert "app: uv sync failed: failed" in lines

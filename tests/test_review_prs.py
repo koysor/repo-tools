@@ -548,6 +548,27 @@ def test_yes_merges_recommended_prs_only(root):
     assert "alpha#2: declined (needs review" in "".join(chunks)
 
 
+def test_repo_filter_and_unknown_repo(root, capsys, monkeypatch):
+    make_repo(root, "beta", "https://github.com/koysor/beta.git")
+    gh = FakeGh(lists={"koysor/alpha": [pr_data(1)], "koysor/beta": [pr_data(2)]})
+    chunks, out = collect()
+    assert review(root, names=["beta"], check=True, gh=gh, out=out, now=NOW) == 1
+    output = "".join(chunks)
+    assert "beta#2" in output
+    assert "alpha#1" not in output
+
+    import review_prs
+
+    monkeypatch.setattr(review_prs.shutil, "which", lambda _: "found")
+    monkeypatch.setattr(
+        review_prs,
+        "run_gh",
+        lambda args: subprocess.CompletedProcess(list(args), 0, "", ""),
+    )
+    assert review_prs.main(["--root", str(root), "--repo", "ghost"]) == 2
+    assert "no git repo named ghost" in capsys.readouterr().err
+
+
 def test_failed_merge_exits_one(root):
     gh = FakeGh(lists={"koysor/alpha": [pr_data(1)]}, merge_rc=1)
     chunks, out = collect()

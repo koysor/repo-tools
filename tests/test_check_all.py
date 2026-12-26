@@ -408,3 +408,49 @@ def test_real_uv_runs_in_the_repo(root):
         pytest.skip("uv not installed")
     done = run_uv(root, ["--version"], 30)
     assert done.returncode == 0 and done.stdout.startswith("uv ")
+
+
+def test_no_sync_skips_uv_sync_and_json_output(root):
+    import json
+
+    make_repo(root, "alpha")
+    uv = FakeUv()
+    out: list[str] = []
+    code = check_all(root, no_sync=True, as_json=True, run=uv, out=out.append)
+    assert code == 0
+    assert all(args[0] != "sync" for _, args in uv.calls)
+    data = json.loads(out[0])
+    assert data["repos"][0]["steps"]["sync"]["status"] == "-"
+    assert data["repos"][0]["passed"] is True
+
+
+def test_dirty_filters_only_repos_with_local_changes(root):
+    def git(path: Path, *args: str) -> None:
+        subprocess.run(
+            ["git", *args], cwd=path, capture_output=True, text=True, check=True
+        )
+
+    remote = root.parent / "remote.git"
+    git(root.parent, "init", "-q", "--bare", "-b", "main", str(remote))
+    for name in ("alpha", "beta"):
+        p = root / name
+        git(root, "clone", "-q", str(remote), str(p))
+        (p / "pyproject.toml").write_text(RUFF_PYTEST.format(name=name))
+        git(p, "add", "pyproject.toml")
+        git(p, "commit", "-q", "-m", "init")
+        if name == "alpha":
+            git(p, "push", "-q", "-u", "origin", "main")
+        else:
+            git(p, "push", "-q", "-u", "origin", "HEAD:beta-branch")
+
+    # Neither has local changes yet; wait — beta has an upstream, let's check both clean
+    out: list[str] = []
+    assert check_all(root, dirty_only=True, run=FakeUv(), out=out.append) == 0
+    assert "No dirty or ahead Python repos" in out[0]
+
+    # Add an untracked file in alpha only
+    (root / "alpha" / "wip.py").write_text("x = 1\n")
+    uv = FakeUv()
+    out.clear()
+    assert check_all(root, dirty_only=True, run=uv, out=out.append) == 0
+    assert {name for name, _ in uv.calls} == {"alpha"}
