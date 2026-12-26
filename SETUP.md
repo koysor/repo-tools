@@ -8,7 +8,7 @@ It is written for an agent such as Claude Code to follow step by step, with a pe
 
 | | |
 |---|---|
-| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code and T3 Code installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x) and the Google Antigravity CLI (`agy`) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
 | **Time** | About 20–30 minutes, most of it downloads |
 | **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
 | **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
@@ -45,14 +45,16 @@ Run these in order, from the repos folder.
    winget upgrade --id astral-sh.uv -e
    winget upgrade --id Microsoft.VisualStudioCode -e
    claude update          # if installed with winget: winget upgrade --id Anthropic.ClaudeCode -e
+   agy update             # Google Antigravity CLI
    ```
 
    Linux:
 
    ```bash
-   sudo apt update && sudo apt install --only-upgrade -y git gh code
+   sudo apt update && sudo apt install --only-upgrade -y git gh code antigravity-app
    uv self update
    claude update
+   agy update             # Google Antigravity CLI
    ```
 
    Both:
@@ -60,6 +62,8 @@ Run these in order, from the repos folder.
    ```bash
    uv python upgrade 3.14
    ```
+
+   The Antigravity app's version (2.x, for example 2.43.1) and the CLI's (1.x, for example 1.6.4) are numbered separately. Check the CLI with `agy --version` and the app with `dpkg -s antigravity-app` on Linux. On Windows, the app is updated from its own download page (see step 2); `agy update` covers only the CLI.
 
    T3 Code updates itself on Debian and Ubuntu; on Windows use `winget upgrade --id T3Tools.T3Code -e`. **If the agent is running inside T3 Code or VS Code, ask the person to upgrade that app after the other steps**, because upgrading it can end the session.
 
@@ -96,7 +100,10 @@ winget install --id astral-sh.uv -e --source winget     # uv
 irm https://claude.ai/install.ps1 | iex                 # Claude Code (or: winget install Anthropic.ClaudeCode)
 winget install --id Microsoft.VisualStudioCode -e --source winget   # VS Code
 winget install --id T3Tools.T3Code -e --source winget   # T3 Code desktop app
+irm https://antigravity.google/cli/install.ps1 | iex    # Google Antigravity CLI (agy), into %LOCALAPPDATA%\agy\bin
 ```
+
+**Google Antigravity app (2.x).** Download the x64 installer, `Antigravity-x64.exe`, from [antigravity.google/download?os=windows](https://antigravity.google/download?os=windows), run it, and accept the defaults. (Google's Windows download page has no winget package, so this step is manual. Use the ARM64 installer on ARM machines.)
 
 winget does not update the `PATH` of terminals that are already open. Reload it in the current PowerShell:
 
@@ -130,7 +137,18 @@ sudo apt install -y wget gpg
 wget -qO- https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft.gpg
 printf '%s\n' 'Types: deb' 'URIs: https://packages.microsoft.com/repos/code' 'Suites: stable' 'Components: main' 'Architectures: amd64,arm64' 'Signed-By: /usr/share/keyrings/microsoft.gpg' | sudo tee /etc/apt/sources.list.d/vscode.sources > /dev/null
 sudo apt update && sudo apt install -y code
+
+# Google Antigravity app (2.x), from Google's official apt repository (x64 and ARM64; updates arrive through apt)
+sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://us-central1-apt.pkg.dev/doc/repo-signing-key.gpg | sudo gpg --dearmor --yes -o /etc/apt/keyrings/antigravity-repo-key.gpg
+echo "deb [signed-by=/etc/apt/keyrings/antigravity-repo-key.gpg] https://us-central1-apt.pkg.dev/projects/antigravity-auto-updater-dev/ antigravity-app-debian main" | sudo tee /etc/apt/sources.list.d/antigravity-app.list > /dev/null
+sudo apt update && sudo apt install -y antigravity-app
+
+# Google Antigravity CLI (agy), into ~/.local/bin
+curl -fsSL https://antigravity.google/cli/install.sh | bash
 ```
+
+The CLI installer does nothing if `agy` is already present, so on a machine where it was installed earlier, run `agy update` instead.
 
 For T3 Code on Linux, download the `.deb` from [t3.codes/download](https://t3.codes/download) and run `sudo apt install ./T3-Code-*.deb` in the download folder.
 
@@ -144,7 +162,7 @@ uv python install 3.14
 
 uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
 
-**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version` and `code --version` all succeed, and T3 Code opens.
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version` and `agy --version` all succeed (`agy` reports 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later).
 
 ## 3. CLI tools for GitHub workflows
 
