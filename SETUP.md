@@ -1,14 +1,14 @@
-# Setting up a new machine
+# Setting up or updating a machine
 
 This guide takes a new Windows or Linux machine to the point where every repo of [github.com/koysor](https://github.com/koysor) that you can access is cloned, every `.venv` is built, every check passes, and you can commit and push without typing a password.
 
-It is written for an agent such as Claude Code to follow step by step, with a person on hand for the few steps that need one. Every step says how to tell it is already done, so the guide can be re-run safely on a machine that is half set up.
+It is written for an agent such as Claude Code to follow step by step, with a person on hand for the few steps that need one. Every step says how to tell it is already done, so the guide can be re-run safely on a machine that is half set up, or used to [update one that is already set up](#updating-a-machine-that-is-already-set-up).
 
 ## At a glance
 
 | | |
 |---|---|
-| **End state** | git, GitHub CLI, uv, Python 3.14 and Claude Code installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code and T3 Code installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
 | **Time** | About 20–30 minutes, most of it downloads |
 | **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
 | **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
@@ -16,13 +16,62 @@ It is written for an agent such as Claude Code to follow step by step, with a pe
 
 **For the agent.** Work through the steps in order. After each one, run its **Check** and do not move on until it passes. When a step says **Ask the person**, stop and ask. Commands that open a browser or ask questions in the terminal (`gh auth login`, `claude`) cannot be answered through a non-interactive shell: ask the person to run them, in Claude Code by typing `!` followed by the command. Finish with the summary in [step 11](#11-final-check).
 
-Commands are given for **Windows** (PowerShell) and **Linux** (bash, with `apt` for Debian and Ubuntu; use the equivalent package manager elsewhere).
+Commands are given for **Windows** (PowerShell) and **Linux** (bash, with `apt` for Debian and Ubuntu; use the equivalent package manager elsewhere). A command not marked for either system runs unchanged in both.
+
+- **Windows:** run the commands marked Windows in PowerShell, even after Claude Code has switched to Git Bash (step 2).
+- **Linux:** `sudo` may ask for a password, which an agent's shell cannot answer. If it does, ask the person to run those commands in their own terminal.
 
 ## How to start
 
 The person installs Claude Code first (step 2 has the one-line installer), opens it in any folder, and says:
 
 > Set up this machine by following https://github.com/koysor/repo-tools/blob/main/SETUP.md
+
+To bring an existing machine up to date, they say instead:
+
+> Update this machine by following https://github.com/koysor/repo-tools/blob/main/SETUP.md
+
+## Updating a machine that is already set up
+
+Run these in order, from the repos folder.
+
+1. **Upgrade the tools.**
+
+   Windows (`winget upgrade` exits with an error code when there is nothing to upgrade, which is fine):
+
+   ```powershell
+   winget upgrade --id Git.Git -e
+   winget upgrade --id GitHub.cli -e
+   winget upgrade --id astral-sh.uv -e
+   winget upgrade --id Microsoft.VisualStudioCode -e
+   claude update          # if installed with winget: winget upgrade --id Anthropic.ClaudeCode -e
+   ```
+
+   Linux:
+
+   ```bash
+   sudo apt update && sudo apt install --only-upgrade -y git gh code
+   uv self update
+   claude update
+   ```
+
+   Both:
+
+   ```bash
+   uv python upgrade 3.14
+   ```
+
+   T3 Code updates itself on Debian and Ubuntu; on Windows use `winget upgrade --id T3Tools.T3Code -e`. **If the agent is running inside T3 Code or VS Code, ask the person to upgrade that app after the other steps**, because upgrading it can end the session.
+
+2. **Sync the repos.** First see what is behind:
+
+   ```bash
+   uv run --project repo-tools repo-tools/sync_repos.py --check --root .
+   ```
+
+   Then run `.\repo-tools\sync-check.cmd -Yes` (Windows) or `repo-tools/sync-check.sh --yes` (Linux). It rebases local commits onto incoming ones without asking, so **ask the person** first if any repo has local work.
+3. **Re-read this guide**, which the sync may have changed. Then work through the **Check** of steps 2 to 10, carrying out only the steps whose check fails: this picks up new tools, new repos and new per-repo setup.
+4. Finish with [step 11](#11-final-check).
 
 ## 1. Before leaving the old machine (optional)
 
@@ -36,7 +85,7 @@ Skip this on a first machine. Otherwise, on the old machine, from the repos fold
 
 ## 2. Install the core tools
 
-**Check first:** `git --version` (2.21 or newer), `gh --version`, `uv --version`, `claude --version`. Install only what is missing.
+**Check first:** `git --version` (2.21 or newer), `gh --version`, `uv --version`, `claude --version`, `code --version`, and whether T3 Code opens. Install only what is missing. On a machine with no desktop, skip VS Code and T3 Code.
 
 ### Windows
 
@@ -45,6 +94,8 @@ winget install --id Git.Git -e --source winget          # Git for Windows: git, 
 winget install --id GitHub.cli -e --source winget       # gh
 winget install --id astral-sh.uv -e --source winget     # uv
 irm https://claude.ai/install.ps1 | iex                 # Claude Code (or: winget install Anthropic.ClaudeCode)
+winget install --id Microsoft.VisualStudioCode -e --source winget   # VS Code
+winget install --id T3Tools.T3Code -e --source winget   # T3 Code desktop app
 ```
 
 winget does not update the `PATH` of terminals that are already open. Reload it in the current PowerShell:
@@ -73,7 +124,15 @@ sudo apt update && sudo apt install -y git curl openssh-client
 
 curl -LsSf https://astral.sh/uv/install.sh | sh          # uv
 curl -fsSL https://claude.ai/install.sh | bash            # Claude Code
+
+# VS Code, from Microsoft's official apt repository
+sudo apt install -y wget gpg
+wget -qO- https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft.gpg
+printf '%s\n' 'Types: deb' 'URIs: https://packages.microsoft.com/repos/code' 'Suites: stable' 'Components: main' 'Architectures: amd64,arm64' 'Signed-By: /usr/share/keyrings/microsoft.gpg' | sudo tee /etc/apt/sources.list.d/vscode.sources > /dev/null
+sudo apt update && sudo apt install -y code
 ```
+
+For T3 Code on Linux, download the `.deb` from [t3.codes/download](https://t3.codes/download) and run `sudo apt install ./T3-Code-*.deb` in the download folder.
 
 uv and Claude Code install into `~/.local/bin`. If `uv` or `claude` is not found afterwards, open a new shell or run `export PATH="$HOME/.local/bin:$PATH"`.
 
@@ -85,7 +144,7 @@ uv python install 3.14
 
 uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
 
-**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14` and `claude --version` all succeed.
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version` and `code --version` all succeed, and T3 Code opens.
 
 ## 3. CLI tools for GitHub workflows
 
@@ -223,6 +282,8 @@ On Windows each `.venv` gets a `Scripts\` folder of `.exe` launchers. If Windows
 
 If the person has not signed in to Claude Code yet, **ask them to run** `claude` once and sign in.
 
+**Ask the person** to open T3 Code and check that Claude is enabled and signed in under **Settings → Providers**.
+
 If you copied `CLAUDE.private.md` from the old machine in step 1, put it in the repos folder first. Then, from the repos folder:
 
 ```bash
@@ -249,7 +310,7 @@ uvx pre-commit install
 
 If pre-commit refuses because `core.hooksPath` is set, leave it: that repo runs its own hooks instead.
 
-On Windows, run a repo's `launch_*.sh` scripts from Git Bash (Claude Code's Bash tool), or use the `uv run ...` command inside them directly.
+A repo's `launch_*.sh` scripts run directly on Linux. On Windows, run them from Git Bash (Claude Code's Bash tool), or use the `uv run ...` command inside them.
 
 **Check:** each repo's one-time steps are done, and `git config --get core.hooksPath` or the presence of `.git/hooks/pre-commit` shows that hooks are enabled where the repo expects them.
 
@@ -271,7 +332,7 @@ Then report to the person in a short table: the tools and versions installed, ho
 
 | Symptom | Cause and fix |
 |---|---|
-| `Permission denied (publickey)` | The SSH key is not on GitHub or not loaded. `gh ssh-key list` should show this machine's key; if not, `gh ssh-key add ~/.ssh/id_ed25519.pub --title "<machine>"`. With a passphrase, check `ssh-add -l` lists the key |
+| `Permission denied (publickey)` | The SSH key is not on GitHub or not loaded. `gh ssh-key list` should show this machine's key; if not, `gh ssh-key add "$HOME/.ssh/id_ed25519.pub" --title "<machine>"`. With a passphrase, check `ssh-add -l` lists the key |
 | `Host key verification failed` from a script | GitHub's host key is not trusted yet. Run the `ssh -o StrictHostKeyChecking=accept-new -T git@github.com` command from step 4 |
 | A push touching `.github/workflows/` is rejected | The gh token lacks the `workflow` scope: `gh auth refresh -h github.com -s workflow` |
 | Fewer repos cloned than expected | The signed-in account cannot see the others. That is expected for private repos without access. `gh auth status` shows which account is signed in |
