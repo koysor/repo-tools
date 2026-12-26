@@ -8,7 +8,7 @@ It is written for an agent such as Claude Code to follow step by step, with a pe
 
 | | |
 |---|---|
-| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`) and GitHub Copilot (CLI and VS Code) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`), GitHub Copilot (CLI and VS Code), GitHub Desktop (Windows) and GitKraken (Linux) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
 | **Time** | About 20–30 minutes, most of it downloads |
 | **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
 | **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
@@ -110,6 +110,8 @@ winget install GitHub.Copilot -e --source winget        # GitHub Copilot CLI (co
 
 **Google Antigravity app (2.x).** Download the x64 installer, `Antigravity-x64.exe`, from [antigravity.google/download?os=windows](https://antigravity.google/download?os=windows), run it, and accept the defaults. (Google's Windows download page has no winget package, so this step is manual. Use the ARM64 installer on ARM machines.)
 
+**GitHub Desktop.** On Windows, download the installer from [desktop.github.com](https://desktop.github.com/) and run it. Sign in with the GitHub account from step 4 when it first opens.
+
 winget does not update the `PATH` of terminals that are already open. Reload it in the current PowerShell:
 
 ```powershell
@@ -156,6 +158,14 @@ curl -fsSL https://antigravity.google/cli/install.sh | bash
 curl -fsSL https://gh.io/copilot-install | bash
 ```
 
+```bash
+# GitKraken (official Linux .deb from GitKraken's release server), installed with apt
+curl -sL -o ~/Downloads/gitkraken-amd64.deb https://api.gitkraken.dev/releases/production/linux/x64/active/gitkraken-amd64.deb
+sudo apt install -y ~/Downloads/gitkraken-amd64.deb
+```
+
+GitKraken is the Git GUI for Linux. GitHub Desktop has no official Linux build, so Linux uses GitKraken instead. GitKraken does not publish a checksum for its `.deb`, so the download comes straight from the URL above. To upgrade, run the same commands again.
+
 GitHub Copilot in VS Code is built into current VS Code builds, so there is nothing to install there. Installing the marketplace copy of Copilot Chat over a newer built-in one fails with a downgrade error, which is expected.
 
 The CLI installer does nothing if `agy` is already present, so on a machine where it was installed earlier, run `agy update` instead.
@@ -172,7 +182,7 @@ uv python install 3.14
 
 uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
 
-**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version` and `copilot --version` all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later).
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version`, `copilot --version` and `dpkg -s gitkraken` (Linux) or the GitHub Desktop app (Windows) all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later).
 
 ## 3. CLI tools for GitHub workflows
 
