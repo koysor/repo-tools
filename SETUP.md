@@ -8,7 +8,7 @@ It is written for an agent such as Claude Code to follow step by step, with a pe
 
 | | |
 |---|---|
-| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x) and the Google Antigravity CLI (`agy`) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`) and GitHub Copilot (CLI and VS Code) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
 | **Time** | About 20–30 minutes, most of it downloads |
 | **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
 | **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
@@ -46,6 +46,7 @@ Run these in order, from the repos folder.
    winget upgrade --id Microsoft.VisualStudioCode -e
    claude update          # if installed with winget: winget upgrade --id Anthropic.ClaudeCode -e
    agy update             # Google Antigravity CLI
+   copilot update         # GitHub Copilot CLI
    ```
 
    Linux:
@@ -55,6 +56,7 @@ Run these in order, from the repos folder.
    uv self update
    claude update
    agy update             # Google Antigravity CLI
+   copilot update         # GitHub Copilot CLI
    ```
 
    Both:
@@ -89,6 +91,8 @@ Skip this on a first machine. Otherwise, on the old machine, from the repos fold
 
 ## 2. Install the core tools
 
+**Sign in to Copilot** once the CLI is installed: **ask the person to run** `copilot login` (it opens a browser), and to sign in to Copilot in VS Code (Accounts menu or the Copilot icon). Both need the GitHub account that has a Copilot seat.
+
 **Check first:** `git --version` (2.21 or newer), `gh --version`, `uv --version`, `claude --version`, `code --version`, and whether T3 Code opens. Install only what is missing. On a machine with no desktop, skip VS Code and T3 Code.
 
 ### Windows
@@ -101,6 +105,7 @@ irm https://claude.ai/install.ps1 | iex                 # Claude Code (or: winge
 winget install --id Microsoft.VisualStudioCode -e --source winget   # VS Code
 winget install --id T3Tools.T3Code -e --source winget   # T3 Code desktop app
 irm https://antigravity.google/cli/install.ps1 | iex    # Google Antigravity CLI (agy), into %LOCALAPPDATA%\agy\bin
+winget install GitHub.Copilot -e --source winget        # GitHub Copilot CLI (copilot)
 ```
 
 **Google Antigravity app (2.x).** Download the x64 installer, `Antigravity-x64.exe`, from [antigravity.google/download?os=windows](https://antigravity.google/download?os=windows), run it, and accept the defaults. (Google's Windows download page has no winget package, so this step is manual. Use the ARM64 installer on ARM machines.)
@@ -146,7 +151,12 @@ sudo apt update && sudo apt install -y antigravity-app
 
 # Google Antigravity CLI (agy), into ~/.local/bin
 curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+# GitHub Copilot CLI (copilot), into ~/.local/bin; checksum-verified against the GitHub release
+curl -fsSL https://gh.io/copilot-install | bash
 ```
+
+GitHub Copilot in VS Code is built into current VS Code builds, so there is nothing to install there. Installing the marketplace copy of Copilot Chat over a newer built-in one fails with a downgrade error, which is expected.
 
 The CLI installer does nothing if `agy` is already present, so on a machine where it was installed earlier, run `agy update` instead.
 
@@ -162,7 +172,7 @@ uv python install 3.14
 
 uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
 
-**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version` and `agy --version` all succeed (`agy` reports 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later).
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version` and `copilot --version` all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later).
 
 ## 3. CLI tools for GitHub workflows
 
