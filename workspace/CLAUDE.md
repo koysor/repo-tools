@@ -8,7 +8,7 @@ The repos folder (`C:\Repos` on Windows) is not a git repository or a monorepo. 
 
 Run git, `uv` and test commands from inside the relevant repo, or point at it with `git -C <repo>` / `uv run --project <repo>`. There is no root-level `pyproject.toml`, so `uv run` from the root has no project to use. A change that spans repos needs a separate commit in each.
 
-To set up a new machine (tools, GitHub SSH sign-in, cloning every repo, building every `.venv`), follow `repo-tools/SETUP.md`.
+To set up a new machine, or update one (tools, GitHub SSH sign-in, cloning every repo, building every `.venv`), follow `repo-tools/SETUP.md`.
 
 | Repo | What it is | Project guidance |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 Small scripts for working across a folder of sibling git repos.
 
-**New machine?** Follow [SETUP.md](SETUP.md): it installs the tools, signs in to GitHub with an SSH key, clones every repo and builds every `.venv`, on Windows or Linux.
+**New machine, or updating one?** Follow [SETUP.md](SETUP.md): it installs the tools, signs in to GitHub with an SSH key, clones every repo and builds every `.venv`, on Windows or Linux.
 
 ## sync-check
 

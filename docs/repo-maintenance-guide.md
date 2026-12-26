@@ -222,4 +222,4 @@ uv sync                         # create or refresh .venv
 uv run pytest                   # run tests in the project environment
 ```
 
-**Setting up a second machine (for example Linux):** install `git`, `uv` and `gh`; clone the repos; run `uv sync` in each; run `git config core.hooksPath .githooks` in any repo that keeps its hooks there; set `FLASK_DEBUG=1` for the flash-cards app.
+**Setting up or updating a machine:** follow [SETUP.md](../SETUP.md).
