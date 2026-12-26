@@ -34,6 +34,7 @@ from sync_repos import (
     add_root_argument,
     discover_repos,
     run_git,
+    select_repos,
 )
 
 GH_TIMEOUT = 120
@@ -602,6 +603,7 @@ def merge_requested(
 def review(
     root: Path,
     *,
+    names: Sequence[str] = (),
     check: bool = False,
     assume_yes: bool = False,
     as_json: bool = False,
@@ -613,7 +615,7 @@ def review(
     now: datetime | None = None,
 ) -> int:
     """Run the whole workflow; returns the process exit code."""
-    repo_paths = discover_repos(root)
+    repo_paths = select_repos(root, names, discover=discover_repos)
     if not repo_paths:
         out(
             json.dumps({"repos": []}) + "\n"
@@ -706,6 +708,13 @@ def main(argv: list[str] | None = None) -> int:
         "not blocked (SHA is the merge_arg from --json, or its first 7+ hex digits)",
     )
     parser.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="review only this repo; repeat for more (default: every repo)",
+    )
+    parser.add_argument(
         "--max-files",
         type=int,
         default=DEFAULT_MAX_FILES,
@@ -739,6 +748,7 @@ def main(argv: list[str] | None = None) -> int:
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
         return review(
             args.root,
+            names=args.repo,
             check=args.check or not (interactive or args.yes or args.json),
             assume_yes=args.yes,
             as_json=args.json,
@@ -746,6 +756,9 @@ def main(argv: list[str] | None = None) -> int:
             color=interactive and not args.json and not os.environ.get("NO_COLOR"),
             max_files=args.max_files,
         )
+    except LookupError as exc:
+        print(f"review_prs: {exc.args[0]}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         return 130
 

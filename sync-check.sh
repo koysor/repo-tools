@@ -9,14 +9,23 @@
 set -uo pipefail
 
 usage() {
-    echo "Usage: $(basename "$0") [-y|--yes]"
-    echo "  -y, --yes   run sync_repos and rebase every eligible repo without asking"
+    echo "Usage: $(basename "$0") [-y|--yes] [--ci] [--uv-sync] [--autostash]"
+    echo "  -y, --yes     run sync_repos and rebase every eligible repo without asking"
+    echo "  --ci          include GitHub Actions CI status in repo_status"
+    echo "  --uv-sync     run uv sync in cloned or updated repos when dependencies changed"
+    echo "  --autostash   pass --autostash to sync_repos"
 }
 
 yes=false
+ci=false
+uv_sync=false
+autostash=false
 for arg in "$@"; do
     case "$arg" in
         -y | --yes) yes=true ;;
+        --ci) ci=true ;;
+        --uv-sync) uv_sync=true ;;
+        --autostash) autostash=true ;;
         -h | --help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -182,7 +191,9 @@ echo
 # Clone any of the owner's GitHub repos that are missing here (it asks first),
 # before the status report so new clones show up in it.
 if command -v gh > /dev/null; then
-    uv run --project "$project" "$project/clone_repos.py" --root "$root"
+    clone_args=(--root "$root")
+    $uv_sync && clone_args+=(--uv-sync)
+    uv run --project "$project" "$project/clone_repos.py" "${clone_args[@]}"
     clone_exit=$?
     case "$clone_exit" in
         0) add_step ok "every GitHub repo is cloned" ;;
@@ -195,7 +206,9 @@ fi
 echo
 
 # repo_status exits 1 when something needs attention, which is a report, not a failure.
-uv run --project "$project" "$project/repo_status.py" --fetch --root "$root"
+status_args=(--fetch --root "$root")
+$ci && status_args+=(--ci)
+uv run --project "$project" "$project/repo_status.py" "${status_args[@]}"
 if [ $? -eq 2 ]; then
     echo "warning: repo_status could not inspect one or more repos." >&2
     add_step fail "repo status: some repos could not be inspected"
@@ -217,8 +230,10 @@ else
 fi
 
 if $run; then
-    sync_args=(--root "$root")
+    sync_args=(--root "$root" --no-fetch)
     $yes && sync_args+=(--yes)
+    $uv_sync && sync_args+=(--uv-sync)
+    $autostash && sync_args+=(--autostash)
     uv run --project "$project" "$project/sync_repos.py" "${sync_args[@]}"
     sync_exit=$?
     if [ "$sync_exit" -eq 0 ]; then

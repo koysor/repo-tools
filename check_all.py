@@ -31,6 +31,7 @@ so `uv run check_all.py` just works.
 import argparse
 import enum
 import io
+import json
 import os
 import re
 import shutil
@@ -44,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sync_repos import add_root_argument, discover_repos
+from sync_repos import add_root_argument, run_git, select_repos
 
 STEPS = ("lint", "format", "types", "tests")
 DEFAULT_TIMEOUT = 900
@@ -264,6 +265,8 @@ def check_repo(
     steps: Sequence[str] = STEPS,
     run: Runner = run_uv,
     timeout: float = DEFAULT_TIMEOUT,
+    *,
+    no_sync: bool = False,
 ) -> RepoResult:
     """Sync `path`, then run each step.  Never raises for a misbehaving repo."""
     start = time.monotonic()
@@ -277,10 +280,15 @@ def check_repo(
         repo.results += [StepResult(s, Status.NOT_RUN) for s in steps]
         return repo
 
-    sync = _execute("sync", ["sync", "--locked"], path, run, timeout)
+    if no_sync:
+        sync = StepResult("sync", Status.SKIP, detail="skipped (--no-sync)")
+        sync_ok = True
+    else:
+        sync = _execute("sync", ["sync", "--locked"], path, run, timeout)
+        sync_ok = sync.status is Status.PASS
     repo.results.append(sync)
     for step in steps:
-        if sync.status is not Status.PASS:
+        if not sync_ok:
             repo.results.append(
                 StepResult(step, Status.NOT_RUN, detail="uv sync failed")
             )
@@ -302,18 +310,26 @@ def check_repo(
     return repo
 
 
+def has_local_changes(path: Path) -> bool:
+    """Whether `path` has uncommitted edits/untracked files or unpushed commits."""
+    status = run_git(path, "status", "--porcelain")
+    if status.returncode != 0 or status.stdout.strip():
+        return True
+    upstream = run_git(path, "rev-parse", "--verify", "-q", "@{u}")
+    if upstream.returncode == 0:
+        ahead = run_git(path, "rev-list", "--count", "@{u}..HEAD")
+        if ahead.returncode != 0:
+            return True
+        return int(ahead.stdout.strip() or "0") > 0
+    return run_git(path, "rev-parse", "--verify", "-q", "HEAD").returncode == 0
+
+
 def python_repos(root: Path, names: Sequence[str] = ()) -> tuple[list[Path], list[str]]:
     """Repos with a pyproject.toml, and the names of those without one.
 
     Raises LookupError when `names` asks for a repo that is not in `root`.
     """
-    repos = discover_repos(root)
-    if names:
-        known = {p.name: p for p in repos}
-        missing = [n for n in names if n not in known]
-        if missing:
-            raise LookupError(f"no git repo named {', '.join(missing)} in {root}")
-        repos = [known[n] for n in dict.fromkeys(names)]
+    repos = select_repos(root, names)
     with_project = [p for p in repos if (p / "pyproject.toml").is_file()]
     without = [p.name for p in repos if not (p / "pyproject.toml").is_file()]
     return with_project, without
@@ -383,6 +399,38 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def render_json(
+    repos: list[RepoResult],
+    without_project: Sequence[str] = (),
+) -> str:
+    """Machine-readable check results for scripting."""
+    payload = [
+        {
+            "name": repo.name,
+            "path": str(repo.path),
+            "seconds": round(repo.seconds, 3),
+            "passed": not (repo.failed or repo.errored),
+            "steps": {
+                r.step: {
+                    "status": str(r.status),
+                    "detail": r.detail,
+                    "command": r.command,
+                    "seconds": round(r.seconds, 3),
+                    "output": r.output,
+                }
+                for r in repo.results
+            },
+        }
+        for repo in repos
+    ]
+    return (
+        json.dumps(
+            {"repos": payload, "without_project": list(without_project)}, indent=2
+        )
+        + "\n"
+    )
+
+
 def check_all(
     root: Path,
     *,
@@ -391,6 +439,9 @@ def check_all(
     jobs: int = DEFAULT_JOBS,
     timeout: float = DEFAULT_TIMEOUT,
     tail: int = DEFAULT_TAIL,
+    dirty_only: bool = False,
+    no_sync: bool = False,
+    as_json: bool = False,
     color: bool = False,
     run: Runner = run_uv,
     out: Callable[[str], None] = lambda text: print(text, end=""),
@@ -398,12 +449,18 @@ def check_all(
 ) -> int:
     """Check every repo and print the report; returns the process exit code."""
     repos, without = python_repos(root, names)
+    if dirty_only:
+        repos = [p for p in repos if has_local_changes(p)]
     if not repos:
-        out(f"No Python repos found in {root}\n")
+        if as_json:
+            out(json.dumps({"repos": [], "without_project": without}, indent=2) + "\n")
+        else:
+            kind = "dirty or ahead Python" if dirty_only else "Python"
+            out(f"No {kind} repos found in {root}\n")
         return 0
 
     def one(path: Path) -> RepoResult:
-        result = check_repo(path, steps, run, timeout)
+        result = check_repo(path, steps, run, timeout, no_sync=no_sync)
         if progress:
             verdict = (
                 "errors" if result.errored else "failed" if result.failed else "ok"
@@ -414,7 +471,11 @@ def check_all(
     with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(repos)))) as pool:
         results = list(pool.map(one, repos))
 
-    out(render_report(results, steps, without, color, tail))
+    out(
+        render_json(results, without)
+        if as_json
+        else render_report(results, steps, without, color, tail)
+    )
     if any(r.errored for r in results):
         return 2
     return 1 if any(r.failed for r in results) else 0
@@ -482,11 +543,27 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_TAIL,
         help=f"output lines shown per failed step, 0 for all (default: {DEFAULT_TAIL})",
     )
+    parser.add_argument(
+        "--dirty",
+        action="store_true",
+        help="check only Python repos with uncommitted changes or unpushed commits",
+    )
+    parser.add_argument(
+        "--no-sync",
+        action="store_true",
+        help="skip 'uv sync --locked' and run checks directly with 'uv run --no-sync'",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the results as JSON",
+    )
     args = parser.parse_args(argv)
 
-    if shutil.which("uv") is None:
-        print("check_all: uv was not found on PATH", file=sys.stderr)
-        return 2
+    for tool in ("uv", *(["git"] if args.dirty else [])):
+        if shutil.which(tool) is None:
+            print(f"check_all: {tool} was not found on PATH", file=sys.stderr)
+            return 2
 
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -498,11 +575,16 @@ def main(argv: list[str] | None = None) -> int:
             jobs=args.jobs,
             timeout=args.timeout,
             tail=args.tail,
+            dirty_only=args.dirty,
+            no_sync=args.no_sync,
+            as_json=args.json,
             # NO_COLOR applies only when set to a non-empty value.
-            color=sys.stdout.isatty() and not os.environ.get("NO_COLOR"),
+            color=sys.stdout.isatty()
+            and not args.json
+            and not os.environ.get("NO_COLOR"),
             progress=(
                 (lambda text: print(text, end="", file=sys.stderr, flush=True))
-                if sys.stderr.isatty()
+                if not args.json and sys.stderr.isatty()
                 else None
             ),
         )

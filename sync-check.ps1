@@ -5,7 +5,10 @@
 # does not sync, unless -Yes is given, which is passed through to sync_repos as
 # --yes so it rebases every eligible repo without asking.
 param(
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$Ci,
+    [switch]$UvSync,
+    [switch]$Autostash
 )
 
 $project = $PSScriptRoot
@@ -145,7 +148,9 @@ $steps = @()
 # Clone any of the owner's GitHub repos that are missing here (it asks first),
 # before the status report so new clones show up in it.
 if (Get-Command gh -ErrorAction SilentlyContinue) {
-    uv run --project $project (Join-Path $project 'clone_repos.py') --root $root
+    $cloneArgs = @('--root', $root)
+    if ($UvSync) { $cloneArgs += '--uv-sync' }
+    uv run --project $project (Join-Path $project 'clone_repos.py') @cloneArgs
     $steps += switch ($LASTEXITCODE) {
         0 { @{ State = 'ok'; Text = 'every GitHub repo is cloned' } }
         1 { @{ State = 'skip'; Text = 'some GitHub repos are not cloned (see above)' } }
@@ -157,7 +162,9 @@ if (Get-Command gh -ErrorAction SilentlyContinue) {
 Write-Host ''
 
 # repo_status exits 1 when something needs attention, which is a report, not a failure.
-uv run --project $project (Join-Path $project 'repo_status.py') --fetch --root $root
+$statusArgs = @('--fetch', '--root', $root)
+if ($Ci) { $statusArgs += '--ci' }
+uv run --project $project (Join-Path $project 'repo_status.py') @statusArgs
 $steps += if ($LASTEXITCODE -eq 2) {
     @{ State = 'fail'; Text = 'repo status: some repos could not be inspected' }
 } else {
@@ -181,8 +188,10 @@ if ($Yes) {
 }
 
 if ($run) {
-    $syncArgs = @('--root', $root)
+    $syncArgs = @('--root', $root, '--no-fetch')
     if ($Yes) { $syncArgs += '--yes' }
+    if ($UvSync) { $syncArgs += '--uv-sync' }
+    if ($Autostash) { $syncArgs += '--autostash' }
     uv run --project $project (Join-Path $project 'sync_repos.py') @syncArgs
     $steps += if ($LASTEXITCODE -eq 0) {
         @{ State = 'ok'; Text = 'repos synced' }

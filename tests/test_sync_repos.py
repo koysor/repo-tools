@@ -520,3 +520,87 @@ def test_every_script_accepts_bare_root(module, monkeypatch):
 def test_commit_parse_tolerates_stripped_empty_subject():
     commit = Commit.parse(f"abc1234{FIELD_SEP}2026-01-01{FIELD_SEP}Tester")
     assert commit == Commit("abc1234", "2026-01-01", "Tester", "")
+
+
+def test_autostash_rebases_dirty_repo_and_keeps_local_edits(world):
+    root, alpha, other = world
+    (alpha / "a.txt").write_text("1\nlocal wip\n")
+    commit(other, "b.txt", "remote\n", "remote change")
+    git(other, "push", "-q", "origin", "main")
+    _chunks, out = collect()
+    code = sync(
+        root,
+        assume_yes=True,
+        autostash=True,
+        out=out,
+    )
+    assert code == 0
+    assert (alpha / "b.txt").read_text() == "remote\n"
+    assert "local wip" in (alpha / "a.txt").read_text()
+
+
+def test_uv_sync_runs_when_dependencies_change(world):
+    root, alpha, other = world
+    commit(other, "pyproject.toml", "[project]\nname = 'alpha'\n", "add pyproject")
+    git(other, "push", "-q", "origin", "main")
+    synced: list[Path] = []
+    chunks, out = collect()
+    code = sync(
+        root,
+        assume_yes=True,
+        uv_sync=True,
+        out=out,
+        uv_runner=lambda path: synced.append(path) or None,
+    )
+    assert code == 0
+    assert synced == [alpha]
+    assert "dependencies changed: ran 'uv sync'" in "".join(chunks)
+
+
+def test_uv_sync_failure_sets_exit_code_one(world):
+    root, _, other = world
+    commit(other, "uv.lock", "version = 1\n", "add lock")
+    git(other, "push", "-q", "origin", "main")
+    chunks, out = collect()
+    code = sync(
+        root,
+        assume_yes=True,
+        uv_sync=True,
+        out=out,
+        uv_runner=lambda _: "sync boom",
+    )
+    assert code == 1
+    assert "uv sync failed: sync boom" in "".join(chunks)
+
+
+def test_repo_filter_and_unknown_repo(world, capsys):
+    root, alpha, other = world
+    beta = add_beta(root, alpha.parent.parent)
+    push_from_other(other)
+    assert sync_repos.main(["--root", str(root), "--repo", "alpha", "--yes"]) == 0
+    assert (alpha / "b.txt").exists()
+    assert not (beta / "b.txt").exists()
+    assert sync_repos.main(["--root", str(root), "--repo", "ghost"]) == 2
+    assert "no git repo named ghost" in capsys.readouterr().err
+
+
+def test_cleanup_gone_switches_and_deletes_merged_branch(world):
+    root, alpha, other = world
+    git(alpha, "checkout", "-q", "-b", "feature")
+    commit(alpha, "feat.txt", "x\n", "feat")
+    git(alpha, "push", "-q", "-u", "origin", "feature")
+    # Merge feature into main from other and delete remote feature branch.
+    git(other, "fetch", "-q", "origin")
+    git(other, "merge", "-q", "origin/feature")
+    git(other, "push", "-q", "origin", "main")
+    git(other, "push", "-q", "origin", "--delete", "feature")
+
+    state = inspect_repo(alpha)
+    assert state.upstream_gone
+    assert "is gone" in (state.problem or "")
+
+    chunks, out = collect()
+    code = sync(root, assume_yes=True, cleanup_gone=True, out=out)
+    assert code == 0
+    assert git(alpha, "branch", "--show-current") == "main"
+    assert "switched to main and deleted 'feature'" in "".join(chunks)

@@ -397,3 +397,34 @@ def test_main_needs_gh_for_ci(monkeypatch, capsys):
     )
     assert main(["--ci"]) == 2
     assert "gh was not found" in capsys.readouterr().err
+
+
+def test_dirty_flag_diffstat_repo_filter_and_json(repo, capsys):
+    root = repo.parent
+    beta = root / "beta"
+    git(root, "clone", "-q", str(repo.parent.parent / "remote.git"), str(beta))
+
+    # Clean workspace with --dirty exits 0 and prints No dirty repos.
+    out: list[str] = []
+    assert status_all(root, dirty_only=True, out=out.append) == 0
+    assert out[0] == "No dirty repos.\n"
+
+    # Modify a tracked file in alpha; beta stays clean.
+    (repo / "a.txt").write_text("1\n2\n")
+    out.clear()
+    assert status_all(root, dirty_only=True, out=out.append) == 1
+    assert "alpha" in out[0]
+    assert "beta" not in out[0]
+    assert "diffstat:" in out[0]
+
+    # --json includes structured fields
+    out.clear()
+    assert status_all(root, names=["alpha"], as_json=True, out=out.append) == 1
+    data = json.loads(out[0])
+    assert len(data["repos"]) == 1
+    assert data["repos"][0]["name"] == "alpha"
+    assert data["repos"][0]["dirty"] is True
+    assert "1 file changed" in data["repos"][0]["diffstat"]
+
+    assert main(["--root", str(root), "--repo", "ghost"]) == 2
+    assert "no git repo named ghost" in capsys.readouterr().err

@@ -13,13 +13,14 @@ review_prs.py.  Needs git >= 2.21 (`%as` date format); --ci needs `gh`, logged i
 
 import argparse
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from sync_repos import (
     git_out,
     in_progress_operation,
     run_git,
+    select_repos,
 )
 
 DEFAULT_MAX_FILES = 10
@@ -138,6 +140,7 @@ class RepoStatus:
     unstaged: list[str] = field(default_factory=list)
     untracked: list[str] = field(default_factory=list)
     conflicted: list[str] = field(default_factory=list)
+    diffstat: str = ""
     stashes: int = 0
     operation: str | None = None  # a rebase/merge/... already in progress
     last_commit: Commit | None = None  # None for a repo with no commits yet
@@ -268,6 +271,16 @@ def _inspect(status: RepoStatus, fetch: bool) -> None:
     if log.returncode == 0 and log.stdout.strip():
         status.last_commit = Commit.parse(log.stdout.strip())
 
+    if status.staged or status.unstaged:
+        diff_args = (
+            ["diff", "--shortstat", "HEAD"]
+            if status.last_commit is not None
+            else ["diff", "--cached", "--shortstat"]
+        )
+        diff = run_git(path, *diff_args)
+        if diff.returncode == 0:
+            status.diffstat = diff.stdout.strip()
+
 
 def inspect_repo(
     path: Path, fetch: bool = False, gh: GhRunner | None = None
@@ -341,6 +354,8 @@ def _render_repo(
     lines += _section("staged", status.staged, max_files)
     lines += _section("unstaged", status.unstaged, max_files)
     lines += _section("untracked", status.untracked, max_files)
+    if status.diffstat:
+        lines.append(f"  diffstat: {status.diffstat}")
     if status.stashes:
         lines.append(f"  stashes: {status.stashes}")
     if commit := status.last_commit:
@@ -405,10 +420,61 @@ def _render_ci(
     return [*lines, ""]
 
 
+def render_json(statuses: list[RepoStatus], *, dirty_only: bool = False) -> str:
+    """Machine-readable status report for scripting."""
+    selected = [s for s in statuses if s.dirty or s.problem] if dirty_only else statuses
+    payload = []
+    for s in selected:
+        ci_payload: dict[str, Any] | None = None
+        if s.ci is not None:
+            ci_payload = {
+                "outcome": s.ci.outcome,
+                "runs": [
+                    {
+                        "workflow": r.workflow,
+                        "status": r.status,
+                        "conclusion": r.conclusion,
+                        "outcome": r.outcome,
+                        "sha": r.sha,
+                        "url": r.url,
+                    }
+                    for r in s.ci.runs
+                ],
+            }
+        payload.append(
+            {
+                "name": s.name,
+                "path": str(s.path),
+                "branch": s.branch,
+                "upstream": s.upstream,
+                "upstream_gone": s.upstream_gone,
+                "ahead": s.ahead,
+                "behind": s.behind,
+                "dirty": s.dirty,
+                "clean": s.clean,
+                "staged": s.staged,
+                "unstaged": s.unstaged,
+                "untracked": s.untracked,
+                "conflicted": s.conflicted,
+                "diffstat": s.diffstat,
+                "stashes": s.stashes,
+                "operation": s.operation,
+                "last_commit": asdict(s.last_commit) if s.last_commit else None,
+                "upstream_sha": s.upstream_sha,
+                "ci": ci_payload,
+                "ci_note": s.ci_note,
+                "problem": s.problem,
+            }
+        )
+    return json.dumps({"repos": payload}, indent=2) + "\n"
+
+
 def render_report(
     statuses: list[RepoStatus],
     color: bool = False,
     max_files: int = DEFAULT_MAX_FILES,
+    *,
+    dirty_only: bool = False,
 ) -> str:
     """Describe every repo with something to do, CI, problems, then clean repos."""
 
@@ -417,16 +483,25 @@ def render_report(
 
     lines: list[str] = []
     for status in statuses:
-        if not status.error and not status.clean:
+        if dirty_only:
+            if not status.error and status.dirty:
+                lines += _render_repo(status, max_files, paint)
+        elif not status.error and not status.clean:
             lines += _render_repo(status, max_files, paint)
 
-    lines += _render_ci(statuses, paint)
+    if not dirty_only:
+        lines += _render_ci(statuses, paint)
 
     problems = [(s, s.problem) for s in statuses if s.problem]
     if problems:
         lines.append(paint("Needs attention:", YELLOW))
         lines.extend(f"  {s.name}: {reason}" for s, reason in problems)
         lines.append("")
+
+    if dirty_only:
+        if not lines:
+            return "No dirty repos.\n"
+        return "\n".join(lines).rstrip() + "\n"
 
     clean = [_clean_label(s) for s in statuses if s.clean and not s.problem]
     if clean:
@@ -437,6 +512,9 @@ def render_report(
 def status_all(
     root: Path,
     *,
+    names: Sequence[str] = (),
+    dirty_only: bool = False,
+    as_json: bool = False,
     fetch: bool = False,
     color: bool = False,
     max_files: int = DEFAULT_MAX_FILES,
@@ -448,17 +526,27 @@ def status_all(
     With `gh`, CI runs are checked too and a failing workflow makes the exit
     code 1, like uncommitted work does.
     """
-    repos = discover_repos(root)
+    repos = select_repos(root, names, discover=discover_repos)
     if not repos:
-        out(f"No git repos found in {root}\n")
+        out(
+            json.dumps({"repos": []}) + "\n"
+            if as_json
+            else f"No git repos found in {root}\n"
+        )
         return 0
 
     with ThreadPoolExecutor(max_workers=min(8, len(repos))) as pool:
         statuses = list(pool.map(lambda p: inspect_repo(p, fetch, gh), repos))
 
-    out(render_report(statuses, color, max_files))
+    out(
+        render_json(statuses, dirty_only=dirty_only)
+        if as_json
+        else render_report(statuses, color, max_files, dirty_only=dirty_only)
+    )
     if any(s.problem for s in statuses):
         return 2
+    if dirty_only:
+        return 1 if any(s.dirty for s in statuses) else 0
     if any(s.ci_failing for s in statuses):
         return 1
     return 0 if all(s.clean for s in statuses) else 1
@@ -477,6 +565,23 @@ def main(argv: list[str] | None = None) -> int:
         description="Show detailed git status for sibling git repos."
     )
     add_root_argument(parser)
+    parser.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="check only this repo; repeat for more (default: every repo)",
+    )
+    parser.add_argument(
+        "--dirty",
+        action="store_true",
+        help="show only repos with uncommitted changes (exit 1 if any are dirty)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the status report as JSON",
+    )
     parser.add_argument(
         "--fetch",
         action="store_true",
@@ -508,12 +613,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return status_all(
             args.root,
+            names=args.repo,
+            dirty_only=args.dirty,
+            as_json=args.json,
             fetch=args.fetch,
             # NO_COLOR applies only when set to a non-empty value.
-            color=sys.stdout.isatty() and not os.environ.get("NO_COLOR"),
+            color=sys.stdout.isatty()
+            and not args.json
+            and not os.environ.get("NO_COLOR"),
             max_files=args.max_files,
             gh=run_gh if args.ci else None,
         )
+    except LookupError as exc:
+        print(f"repo_status: {exc.args[0]}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         return 130
 

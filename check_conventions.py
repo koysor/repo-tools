@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from check_all import _normalise, dependency_names
-from sync_repos import add_root_argument, discover_repos, run_git
+from sync_repos import add_root_argument, discover_repos, run_git, select_repos
 
 CHECKS = ("readme", "python", "lock", "ci", "dependabot", "pre-commit", "standalone")
 PYTHON_CHECKS = frozenset(CHECKS) - {"readme", "standalone"}
@@ -165,9 +165,21 @@ def check_dependabot(path: Path) -> CheckResult:
 
 
 def check_pre_commit(path: Path) -> CheckResult:
-    if (path / ".pre-commit-config.yaml").is_file():
-        return CheckResult("pre-commit", Status.OK)
-    return CheckResult("pre-commit", Status.WARN, "no .pre-commit-config.yaml")
+    if not (path / ".pre-commit-config.yaml").is_file():
+        return CheckResult("pre-commit", Status.WARN, "no .pre-commit-config.yaml")
+    hook = path / ".git" / "hooks" / "pre-commit"
+    done = run_git(path, "rev-parse", "--git-path", "hooks/pre-commit")
+    if done.returncode == 0 and done.stdout.strip():
+        hook_path = Path(done.stdout.strip())
+        hook = hook_path if hook_path.is_absolute() else path / hook_path
+    if not hook.is_file():
+        return CheckResult(
+            "pre-commit",
+            Status.WARN,
+            ".pre-commit-config.yaml exists, but hook is not installed "
+            "(run 'uv run pre-commit install')",
+        )
+    return CheckResult("pre-commit", Status.OK)
 
 
 def sibling_packages(repos: Sequence[Path], exclude: Path) -> dict[str, str]:
@@ -345,25 +357,45 @@ def render_report(reports: list[RepoReport], color: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_json(reports: list[RepoReport]) -> str:
+    """Machine-readable conventions report for scripting."""
+    payload = [
+        {
+            "name": report.name,
+            "failed": report.failed,
+            "checks": {
+                r.check: {"status": str(r.status), "detail": r.detail}
+                for r in report.results
+            },
+        }
+        for report in reports
+    ]
+    return json.dumps({"repos": payload}, indent=2) + "\n"
+
+
 def check_conventions(
-    root: Path, names: Sequence[str] = (), color: bool = False
+    root: Path,
+    names: Sequence[str] = (),
+    color: bool = False,
+    *,
+    as_json: bool = False,
 ) -> tuple[str, int]:
     """The report and the exit code: 0 no failures, 1 at least one.
 
     Raises LookupError when `names` asks for a repo that is not in `root`.
     """
     repos = discover_repos(root)
-    chosen = repos
-    if names:
-        known = {p.name: p for p in repos}
-        missing = [n for n in names if n not in known]
-        if missing:
-            raise LookupError(f"no git repo named {', '.join(missing)} in {root}")
-        chosen = [known[n] for n in dict.fromkeys(names)]
+    chosen = select_repos(root, names)
     if not chosen:
-        return f"No git repos found in {root}\n", 0
+        empty = (
+            json.dumps({"repos": []}) + "\n"
+            if as_json
+            else f"No git repos found in {root}\n"
+        )
+        return empty, 0
     reports = [check_repo(path, repos) for path in chosen]
-    return render_report(reports, color), 1 if any(r.failed for r in reports) else 0
+    rendered = render_json(reports) if as_json else render_report(reports, color)
+    return rendered, 1 if any(r.failed for r in reports) else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -377,6 +409,11 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="NAME",
         help="check only this repo; repeat for more (default: every repo)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the report as JSON",
     )
     args = parser.parse_args(argv)
 
@@ -394,7 +431,10 @@ def main(argv: list[str] | None = None) -> int:
             args.root,
             names=args.repo,
             # NO_COLOR applies only when set to a non-empty value.
-            color=sys.stdout.isatty() and not os.environ.get("NO_COLOR"),
+            color=sys.stdout.isatty()
+            and not args.json
+            and not os.environ.get("NO_COLOR"),
+            as_json=args.json,
         )
     except LookupError as exc:
         print(f"check_conventions: {exc.args[0]}", file=sys.stderr)
