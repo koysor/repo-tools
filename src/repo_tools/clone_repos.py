@@ -7,13 +7,11 @@ is the one this repo's `origin` points at, unless --owner is given.  Clones use
 the same protocol (ssh or https) as this repo's origin.
 
 Never touches a repo that is already there.  A folder with a missing repo's
-name that is not a git repo is reported and left alone.  Standard library only,
-so `uv run clone_repos.py` just works.  Needs `gh`, logged in with
-`gh auth login`.
+name that is not a git repo is reported and left alone.  Needs `gh`, logged in
+with `gh auth login`.
 """
 
 import argparse
-import io
 import shutil
 import subprocess
 import sys
@@ -21,23 +19,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from review_prs import GhError, GhRunner, gh_json, repo_slug, run_gh
-from sync_repos import (
-    RepoError,
-    UvRunner,
-    add_root_argument,
-    discover_repos,
-    run_git,
-    run_uv_sync,
-)
+from .cli import REPO_ROOT, add_root_argument, configure_utf8_stdio, last_line
+from .gh import GhError, GhRunner, gh_json, repo_slug, run_gh
+from .git import RepoError, discover_repos, run_git
+from .pyproject import UvRunner, run_uv_sync
 
 CLONE_TIMEOUT = 600
 REPO_LIMIT = 1000
-THIS_REPO = Path(__file__).resolve().parent
+THIS_REPO = REPO_ROOT
 
 
 @dataclass
 class RemoteRepo:
+    """Metadata for a GitHub repository eligible to be cloned."""
+
     name: str
     clone_url: str
 
@@ -83,8 +78,7 @@ def clone(root: Path, repo: RemoteRepo) -> str | None:
     except (OSError, subprocess.SubprocessError) as exc:
         return str(exc)
     if done.returncode != 0:
-        lines = done.stderr.strip().splitlines()
-        return lines[-1] if lines else f"exit status {done.returncode}"
+        return last_line(done)
     return None
 
 
@@ -153,6 +147,7 @@ def clone_missing(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `clone-repos`."""
     parser = argparse.ArgumentParser(
         description="Clone the owner's GitHub repos that are missing from the repos folder."
     )
@@ -178,14 +173,13 @@ def main(argv: list[str] | None = None) -> int:
 
     for tool in ("git", "gh", *(["uv"] if args.uv_sync else [])):
         if shutil.which(tool) is None:
-            print(f"clone_repos: {tool} was not found on PATH", file=sys.stderr)
+            print(f"clone-repos: {tool} was not found on PATH", file=sys.stderr)
             return 2
     if not args.root.is_dir():
-        print(f"clone_repos: {args.root} is not a folder", file=sys.stderr)
+        print(f"clone-repos: {args.root} is not a folder", file=sys.stderr)
         return 2
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio()
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     try:
         owner = args.owner or repo_slug(THIS_REPO).split("/")[0]
@@ -198,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             uv_sync=args.uv_sync,
         )
     except (GhError, RepoError) as exc:
-        print(f"clone_repos: {exc}", file=sys.stderr)
+        print(f"clone-repos: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

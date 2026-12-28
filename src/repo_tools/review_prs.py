@@ -4,17 +4,14 @@ Scans the parent directory of this repo (or --root) for git repos whose origin
 is on GitHub, lists each one's open pull requests with the `gh` CLI, summarises
 them (author, size, files, CI checks, mergeability, review state), recommends
 merge / review / blocked, asks per pull request, then squash-merges the
-approved ones.  Standard library only, so `uv run review_prs.py` just works.
+approved ones.
 
-Reuses the git plumbing from sync_repos.py.  Needs the GitHub CLI (`gh`),
-logged in with `gh auth login`.
+Needs the GitHub CLI (`gh`), logged in with `gh auth login`.
 """
 
 import argparse
 import enum
-import io
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -27,17 +24,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sync_repos import (
-    DEPENDENCY_FILES,
+from .cli import (
+    BOLD,
+    GREEN,
+    RED,
+    YELLOW,
     Choice,
-    RepoError,
     add_root_argument,
-    discover_repos,
-    run_git,
-    select_repos,
+    configure_utf8_stdio,
+    last_line,
+    make_painter,
+    non_negative_int,
+    should_color,
 )
+from .gh import GH_TIMEOUT, GhError, GhRunner, gh_json, repo_slug, run_gh
+from .git import DEPENDENCY_FILES, RepoError, discover_repos, select_repos
 
-GH_TIMEOUT = 120
 DEFAULT_MAX_FILES = 10
 UNKNOWN_RETRIES = 2  # extra fetches while GitHub is still computing `mergeable`
 RETRY_DELAY = 2.0
@@ -64,34 +66,23 @@ PR_FIELDS = ",".join(
     )
 )
 
-GITHUB_REMOTE = re.compile(
-    r"^(?:https?://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])"
-    r"(?P<slug>[\w.-]+/[\w.-]+?)(?:\.git)?/?$"
-)
 # SHA may be abbreviated, like git's short ids: at least 7 hex digits.
 MERGE_REF = re.compile(
     r"^(?P<repo>[^#@\s]+)#(?P<number>\d+)@(?P<sha>[0-9a-fA-F]{7,40})$"
 )
 
-GREEN = "32"
-YELLOW = "33"
-RED = "31"
-BOLD = "1"
-
-GhRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
-
-
-class GhError(Exception):
-    """A gh command we depend on failed, so the pull request state is unknown."""
-
 
 class Verdict(enum.StrEnum):
+    """Recommendation assigned to an open pull request."""
+
     MERGE = "merge"  # recommended: safe to merge
     REVIEW = "review"  # offered, but look at it first
     BLOCKED = "blocked"  # never offered
 
 
 class Result(enum.StrEnum):
+    """Outcome of handling one pull request during review or merge."""
+
     MERGED = "merged"
     DECLINED = "declined"
     SKIPPED = "skipped"
@@ -100,6 +91,8 @@ class Result(enum.StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Checks:
+    """Aggregated CI check counts for a pull request."""
+
     passed: int = 0
     skipped: int = 0
     pending: list[str] = field(default_factory=list)
@@ -107,9 +100,11 @@ class Checks:
 
     @property
     def total(self) -> int:
+        """Total number of checks across all states."""
         return self.passed + self.skipped + len(self.pending) + len(self.failed)
 
     def describe(self) -> str:
+        """Return a short human-readable summary of check counts."""
         if not self.total:
             return "no checks"
         parts = []
@@ -157,6 +152,8 @@ def parse_checks(rollup: list[dict[str, Any]] | None) -> Checks:
 
 @dataclass(slots=True)
 class PullRequest:
+    """Parsed metadata for a single open GitHub pull request."""
+
     repo: str  # local folder name
     slug: str  # owner/name on GitHub
     number: int
@@ -180,6 +177,7 @@ class PullRequest:
 
     @classmethod
     def from_gh(cls, repo: str, slug: str, data: dict[str, Any]) -> PullRequest:
+        """Build a `PullRequest` from a `gh pr list/view --json` object."""
         author = data.get("author") or {}
         return cls(
             repo=repo,
@@ -206,6 +204,7 @@ class PullRequest:
 
     @property
     def ref(self) -> str:
+        """Short identifier of the form `<repo>#<number>`."""
         return f"{self.repo}#{self.number}"
 
     @property
@@ -216,11 +215,14 @@ class PullRequest:
 
 @dataclass(frozen=True, slots=True)
 class Assessment:
+    """Rule-based merge verdict and the reasons supporting it."""
+
     verdict: Verdict
     reasons: tuple[str, ...]
 
     @property
     def offered(self) -> bool:
+        """Whether this PR may be offered for interactive merging."""
         return self.verdict is not Verdict.BLOCKED
 
 
@@ -264,6 +266,8 @@ def assess(pr: PullRequest) -> Assessment:
 
 @dataclass(slots=True)
 class RepoPRs:
+    """Open pull requests (or lookup error) for one sibling repo."""
+
     path: Path
     slug: str | None = None
     prs: list[PullRequest] = field(default_factory=list)
@@ -271,79 +275,22 @@ class RepoPRs:
 
     @property
     def name(self) -> str:
+        """Directory name of the repository."""
         return self.path.name
 
 
 @dataclass(slots=True)
 class Outcome:
+    """Result of attempting to handle or merge one pull request."""
+
     ref: str
     result: Result
     detail: str = ""
     url: str = ""
 
 
-def run_gh(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """Run gh without any way to prompt the user."""
-    return subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["gh", *args],  # noqa: S607 - gh is looked up on PATH on purpose
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdin=subprocess.DEVNULL,
-        timeout=GH_TIMEOUT,
-        env={
-            **os.environ,
-            "GH_PROMPT_DISABLED": "1",
-            "GH_NO_UPDATE_NOTIFIER": "1",
-            "NO_COLOR": "1",
-        },
-    )
-
-
-def _last_line(done: subprocess.CompletedProcess[str]) -> str:
-    lines = (done.stderr or done.stdout).strip().splitlines()
-    return lines[-1] if lines else f"exit status {done.returncode}"
-
-
-def gh_json(gh: GhRunner, args: Sequence[str]) -> Any:
-    """Parsed stdout of a gh command that must succeed; GhError otherwise."""
-    try:
-        done = gh(args)
-    except subprocess.TimeoutExpired:
-        raise GhError(f"gh {args[0]} timed out after {GH_TIMEOUT}s") from None
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise GhError(f"gh {args[0]} failed: {exc}") from exc
-    if done.returncode != 0:
-        raise GhError(f"gh {' '.join(args[:2])} failed: {_last_line(done)}")
-    try:
-        return json.loads(done.stdout)
-    except json.JSONDecodeError as exc:
-        raise GhError(f"gh {' '.join(args[:2])} returned invalid JSON: {exc}") from exc
-
-
-def github_slug(url: str) -> str | None:
-    """owner/name for a GitHub remote URL (https or ssh), else None."""
-    match = GITHUB_REMOTE.match(url.strip())
-    return match["slug"] if match else None
-
-
-def repo_slug(path: Path) -> str:
-    """owner/name of the GitHub repo that `path`'s origin points at."""
-    try:
-        done = run_git(path, "remote", "get-url", "origin")
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RepoError(f"git remote failed: {exc}") from exc
-    if done.returncode != 0:
-        raise RepoError("no 'origin' remote")
-    url = done.stdout.strip()
-    slug = github_slug(url)
-    if slug is None:
-        raise RepoError(f"origin is not on GitHub: {url}")
-    return slug
-
-
 def fetch_pr(repo: str, slug: str, number: int, gh: GhRunner) -> PullRequest:
+    """Fetch fresh details for a single pull request from GitHub."""
     data = gh_json(gh, ["pr", "view", str(number), "-R", slug, "--json", PR_FIELDS])
     return PullRequest.from_gh(repo, slug, data)
 
@@ -409,11 +356,12 @@ def merge_pr(pr: PullRequest, gh: GhRunner, head_sha: str | None = None) -> Outc
     except (OSError, subprocess.SubprocessError) as exc:
         return Outcome(pr.ref, Result.FAILED, str(exc))
     if done.returncode != 0:
-        return Outcome(pr.ref, Result.FAILED, _last_line(done), pr.url)
+        return Outcome(pr.ref, Result.FAILED, last_line(done), pr.url)
     return Outcome(pr.ref, Result.MERGED, "squash-merged, branch deleted", pr.url)
 
 
 def age(created_at: str, now: datetime) -> str:
+    """Return a compact relative age string (e.g. `3h ago`, `2d ago`, or `?`)."""
     try:
         created = datetime.fromisoformat(created_at)
     except ValueError:
@@ -433,9 +381,7 @@ def render_report(
 ) -> str:
     """Describe every open PR, then repos needing attention, then quiet repos."""
     now = now or datetime.now(UTC)
-
-    def paint(text: str, code: str) -> str:
-        return f"\033[{code}m{text}\033[0m" if color else text
+    paint = make_painter(color)
 
     verdict_colour = {Verdict.MERGE: GREEN, Verdict.REVIEW: YELLOW}
     lines: list[str] = []
@@ -505,6 +451,7 @@ def render_json(repos: list[RepoPRs]) -> str:
 
 
 def render_summary(outcomes: list[Outcome]) -> str:
+    """Summarise merged, declined, skipped, and failed PR actions."""
     if not outcomes:
         return "Nothing was merged.\n"
     lines = ["Summary:"]
@@ -518,7 +465,7 @@ def render_summary(outcomes: list[Outcome]) -> str:
         repos = sorted({o.ref.split("#")[0] for o in merged})
         lines.append(
             f"Local clones are now behind ({', '.join(repos)}); pull with "
-            "'uv run --project repo-tools repo-tools/sync_repos.py'."
+            "'uv run --project repo-tools sync-repos'."
         )
     return "\n".join(lines) + "\n"
 
@@ -681,6 +628,7 @@ def review(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `review-prs`."""
     parser = argparse.ArgumentParser(
         description="Review open pull requests in sibling repos and merge approved ones."
     )
@@ -716,7 +664,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--max-files",
-        type=int,
+        type=non_negative_int,
         default=DEFAULT_MAX_FILES,
         help=f"changed files to list per PR; 0 for all (default {DEFAULT_MAX_FILES})",
     )
@@ -724,22 +672,21 @@ def main(argv: list[str] | None = None) -> int:
 
     for tool in ("git", "gh"):
         if shutil.which(tool) is None:
-            print(f"review_prs: {tool} was not found on PATH", file=sys.stderr)
+            print(f"review-prs: {tool} was not found on PATH", file=sys.stderr)
             return 2
     try:
         auth = run_gh(["auth", "status", "--hostname", "github.com"])
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f"review_prs: gh auth status failed: {exc}", file=sys.stderr)
+        print(f"review-prs: gh auth status failed: {exc}", file=sys.stderr)
         return 2
     if auth.returncode != 0:
         print(
-            "review_prs: gh is not logged in to github.com; run 'gh auth login'",
+            "review-prs: gh is not logged in to github.com; run 'gh auth login'",
             file=sys.stderr,
         )
         return 2
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio()
     try:
         if args.merge:
             return merge_requested(
@@ -752,12 +699,11 @@ def main(argv: list[str] | None = None) -> int:
             check=args.check or not (interactive or args.yes or args.json),
             assume_yes=args.yes,
             as_json=args.json,
-            # NO_COLOR applies only when set to a non-empty value.
-            color=interactive and not args.json and not os.environ.get("NO_COLOR"),
+            color=should_color(as_json=args.json),
             max_files=args.max_files,
         )
     except LookupError as exc:
-        print(f"review_prs: {exc.args[0]}", file=sys.stderr)
+        print(f"review-prs: {exc.args[0]}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from install_workspace import (
+from repo_tools.install_workspace import (
     HEADER,
     MARKETPLACE,
     MARKETPLACE_SOURCE,
@@ -229,7 +229,9 @@ def test_missing_cli_is_skipped(capsys):
 
 
 def test_main_no_plugin_skips_cli(root, monkeypatch):
-    monkeypatch.setattr("install_workspace.shutil.which", lambda _: pytest.fail())
+    monkeypatch.setattr(
+        "repo_tools.install_workspace.shutil.which", lambda _: pytest.fail()
+    )
     assert main(["--root", str(root), "--no-plugin"]) == 0
 
 
@@ -269,7 +271,7 @@ def test_default_run_hints_at_stale_version_without_failing(capsys):
     claude = FakeClaude(plugin=STALE)
     assert setup_plugin(claude, check=False, update=False, local=LOCAL) == 0
     assert claude.changes == []
-    assert "run install_workspace.py --update" in capsys.readouterr().out
+    assert "run install-workspace --update" in capsys.readouterr().out
 
 
 def test_update_reports_new_version(capsys):

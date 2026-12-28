@@ -2,14 +2,20 @@
 
 ## Commands
 
-The command-line tools use only the Python standard library at runtime;
-development dependencies are managed with `uv` (Python 3.14).
+The package uses only the Python standard library at runtime; packaging uses
+`hatchling`, and development dependencies are managed with `uv` (Python 3.14).
 
 ```bash
 uv sync
-uv run repo_status.py
-uv run sync_repos.py --check
-uv run install_workspace.py --check
+uv run repo-status
+uv run sync-repos --check
+uv run check-all
+uv run check-conventions
+uv run check-leaks
+uv run clone-repos --check
+uv run doctor
+uv run review-prs --check
+uv run install-workspace --check
 uv run pytest
 uv run pytest tests/test_sync_repos.py
 uv run pytest tests/test_sync_repos.py::test_name
@@ -18,39 +24,49 @@ uv run ruff format --check .
 uv run ty check
 ```
 
+Use `uv run python -m repo_tools.<module>` instead of a console script if
+Windows Application Control blocks `.exe` launchers.
+
 Use the corresponding test module or pytest node ID for focused tests. The
 tests create temporary local repositories and bare remotes, so they do not
 need network access.
 
 ## Architecture and conventions
 
-`repo_status.py` reports branch/upstream state and working-tree changes without
-changing working trees or branches; `--fetch` updates remote-tracking refs
-first. `sync_repos.py` shares its Git plumbing and handles
-fetch/report/optional rebase. Keep shared discovery and subprocess helpers in
-`sync_repos.py`; keep report rendering and decision logic separable from Git
-operations so tests can inject output and prompt functions.
+Code lives under `src/repo_tools/`:
 
-`repo_status.py` scans sibling repositories from the parent directory by
-default, or from `--root`; `sync_repos.py` does the same but offers rebases only
-after reporting incoming commits. `sync_repos.py` runs `git fetch --prune` unless
-given `--no-fetch`, so `--check` never rebases or prompts but can still update
-remote-tracking refs. `--yes` rebases every eligible repository without asking.
-`sync-check.ps1`/`.cmd` (Windows) and `sync-check.sh` (Linux/macOS) in this repo
-run `repo_status.py --fetch`, an optional `sync_repos.py`, then
-`install_workspace.py --update`, all with `--root` set to the parent directory.
+- Shared helpers: `cli.py` (`add_root_argument`, `Choice`, `last_line`, integer
+  validators, `REPO_ROOT`/`DEFAULT_ROOT`), `git.py` (git subprocess wrapper,
+  discovery, `Commit`, `RepoError`, `fetch_prune`, `in_progress_operation`),
+  `gh.py` (`gh` wrapper, `gh_json`, `github_slug`, `repo_slug`, `GhError`), and
+  `pyproject.py` (`read_pyproject`, `dependency_names`, `normalise_name`,
+  `child_env`, `run_uv_sync`), and `workspace.py` (`render_workspace_claude`,
+  `local_plugin_version`, `compare_versions`).
+- CLI modules (registered under `[project.scripts]` in `pyproject.toml`):
+  - `repo_tools/repo_status.py` (`repo-status`): read-only branch/upstream/working-tree
+    status and optional `--ci` workflow status (`--fetch` updates remote refs).
+  - `repo_tools/sync_repos.py` (`sync-repos`): fetch/report/optional rebase onto the exact
+    reported upstream commit, aborting conflicted rebases and skipping dirty
+    repos unless `--autostash`.
+  - `repo_tools/sync_check.py` (`sync-check`): full workflow orchestrator invoked by thin
+    `sync-check.{sh,ps1,cmd}` wrappers.
+  - `repo_tools/check_all.py` (`check-all`): runs lint, format, type checks, and tests
+    across Python sibling repos via `uv run --no-sync python -m <tool>`.
+  - `repo_tools/check_conventions.py` (`check-conventions`): checks sibling repos against
+    `workspace/CLAUDE.md`.
+  - `repo_tools/check_leaks.py` (`check-leaks`): scans public repos (or `--staged` diff)
+    for accidental mentions of private sibling repo names.
+  - `repo_tools/clone_repos.py` (`clone-repos`): clones missing GitHub repos via `gh`.
+  - `repo_tools/doctor.py` (`doctor`): verifies local machine setup against `SETUP.md`.
+  - `repo_tools/review_prs.py` (`review-prs`): summarises open PRs and squash-merges
+    approved ones with `--match-head-commit`.
+  - `repo_tools/install_workspace.py` (`install-workspace`): copies `workspace/CLAUDE.md`
+    to the parent folder and installs/updates the `koysor-skills` plugin.
 
-`install_workspace.py` is the per-machine setup: it copies `workspace/CLAUDE.md`
-into the parent directory and installs the `koysor-skills` Claude Code plugin
-(this repo is its marketplace: `.claude-plugin/` manifests, skills in
-`skills/`) through the `claude` CLI, which tests replace with a fake callable.
-Rebase against the exact upstream
-commit shown to the user, skip repositories with uncommitted changes, and abort
-a conflicted rebase rather than leaving a sibling repository mid-operation.
-Avoid destructive side effects in the status-reporting path.
+Keep CLI modules depending only on the shared modules, never on each other.
+Keep report rendering and decision logic separable from subprocess calls so
+tests can inject output, runner, and prompt functions. Avoid destructive side
+effects in status-reporting paths.
 
-Both tools use structured dataclasses for parsed repository state, bounded
-Git subprocess calls with prompts disabled, and explicit error reporting.
-Tests isolate user Git configuration and construct throwaway repositories;
-keep these tests independent of the actual sibling repositories and remote
-network.
+`sync-check.ps1`/`.cmd` (Windows) and `sync-check.sh` (Linux/macOS) are thin
+wrappers calling `python -m repo_tools.sync_check` against the parent directory.

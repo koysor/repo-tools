@@ -6,23 +6,22 @@ from pathlib import Path
 
 import pytest
 
-import review_prs
-from review_prs import (
-    Choice,
+from repo_tools import review_prs
+from repo_tools.cli import Choice
+from repo_tools.gh import github_slug, repo_slug
+from repo_tools.review_prs import (
     PullRequest,
     Result,
     Verdict,
     age,
     assess,
     decide,
-    github_slug,
     list_prs,
     merge_requested,
     parse_checks,
     render_json,
     render_report,
     render_summary,
-    repo_slug,
     review,
 )
 
@@ -405,7 +404,7 @@ def test_render_summary_reminds_to_pull():
     assert "beta#2: failed (boom)" in text
     assert "1 merged, 1 failed." in text
     assert "behind (alpha)" in text
-    assert "sync_repos.py" in text
+    assert "sync-repos" in text
 
 
 # --- decide ----------------------------------------------------------------
@@ -557,8 +556,6 @@ def test_repo_filter_and_unknown_repo(root, capsys, monkeypatch):
     assert "beta#2" in output
     assert "alpha#1" not in output
 
-    import review_prs
-
     monkeypatch.setattr(review_prs.shutil, "which", lambda _: "found")
     monkeypatch.setattr(
         review_prs,
@@ -650,3 +647,10 @@ def test_merge_requested_rejects_bad_refs(root, ref, message):
     assert merge_requested(root, [ref], gh, out) == 1
     assert not gh.calls
     assert message in "".join(chunks)
+
+
+def test_main_rejects_negative_max_files(capsys):
+    with pytest.raises(SystemExit) as exc:
+        review_prs.main(["--max-files", "-2"])
+    assert exc.value.code == 2
+    assert "must be 0 or more" in capsys.readouterr().err

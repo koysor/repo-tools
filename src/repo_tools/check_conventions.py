@@ -20,27 +20,34 @@ pyproject.toml says so:
     [tool.repo-tools.conventions]
     standalone = true
 
-Read-only: nothing is fixed or committed.  Standard library only, so
-`uv run check_conventions.py` just works.
+Read-only: nothing is fixed or committed.
 """
 
 import argparse
 import enum
-import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tomllib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from check_all import _normalise, dependency_names
-from sync_repos import add_root_argument, discover_repos, run_git, select_repos
+from .cli import (
+    BOLD,
+    GREEN,
+    RED,
+    YELLOW,
+    add_root_argument,
+    configure_utf8_stdio,
+    make_painter,
+    should_color,
+)
+from .git import discover_repos, run_git, select_repos
+from .pyproject import dependency_names, normalise_name, read_pyproject
 
 CHECKS = ("readme", "python", "lock", "ci", "dependabot", "pre-commit", "standalone")
 PYTHON_CHECKS = frozenset(CHECKS) - {"readme", "standalone"}
@@ -54,13 +61,10 @@ FROM_LINE = re.compile(r"^\s*from\s+([A-Za-z_]\w*)")
 IMPORT_LINE = re.compile(r"^\s*import\s+([^#;]+)")
 MODULE = re.compile(r"[A-Za-z_]\w*")
 
-RED = "31"
-GREEN = "32"
-YELLOW = "33"
-BOLD = "1"
-
 
 class Status(enum.StrEnum):
+    """Outcome status for a single convention check."""
+
     OK = "ok"
     FAIL = "FAIL"
     WARN = "warn"
@@ -69,6 +73,8 @@ class Status(enum.StrEnum):
 
 @dataclass
 class CheckResult:
+    """Result of running one convention check against a repo."""
+
     check: str
     status: Status
     detail: str = ""
@@ -76,29 +82,19 @@ class CheckResult:
 
 @dataclass
 class RepoReport:
+    """Collection of convention check results for one sibling repo."""
+
     name: str
     results: list[CheckResult] = field(default_factory=list)
 
     def get(self, check: str) -> CheckResult | None:
+        """Return the result for `check`, or None if absent."""
         return next((r for r in self.results if r.check == check), None)
 
     @property
     def failed(self) -> bool:
+        """Whether any check failed (warnings do not count as failures)."""
         return any(r.status is Status.FAIL for r in self.results)
-
-
-def read_pyproject(path: Path) -> dict[str, Any] | None:
-    """The parsed pyproject.toml, or None if the repo has none.
-
-    Raises ValueError when the file cannot be read or parsed.
-    """
-    file = path / "pyproject.toml"
-    if not file.is_file():
-        return None
-    try:
-        return tomllib.loads(file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ValueError(f"cannot read pyproject.toml: {exc}") from exc
 
 
 def is_standalone(pyproject: dict[str, Any] | None) -> bool:
@@ -108,12 +104,14 @@ def is_standalone(pyproject: dict[str, Any] | None) -> bool:
 
 
 def check_readme(path: Path) -> CheckResult:
+    """Require a top-level `README.md`."""
     if (path / "README.md").is_file():
         return CheckResult("readme", Status.OK)
     return CheckResult("readme", Status.FAIL, "no README.md")
 
 
 def check_python(path: Path, pyproject: dict[str, Any]) -> CheckResult:
+    """Check `requires-python` is `>=3.14` or exact `==3.14.N` matching `.python-version`."""
     spec = pyproject.get("project", {}).get("requires-python")
     if not isinstance(spec, str):
         return CheckResult("python", Status.FAIL, "no requires-python in [project]")
@@ -129,7 +127,12 @@ def check_python(path: Path, pyproject: dict[str, Any]) -> CheckResult:
         )
     version_file = path / ".python-version"
     if version_file.is_file():
-        pinned = version_file.read_text(encoding="utf-8").strip()
+        try:
+            pinned = version_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            return CheckResult(
+                "python", Status.FAIL, f"cannot read .python-version: {exc}"
+            )
         if pinned != match[1]:
             return CheckResult(
                 "python",
@@ -140,6 +143,7 @@ def check_python(path: Path, pyproject: dict[str, Any]) -> CheckResult:
 
 
 def check_lock(path: Path) -> CheckResult:
+    """Require `uv.lock` to exist and be tracked in git."""
     if not (path / "uv.lock").is_file():
         return CheckResult("lock", Status.FAIL, "no uv.lock")
     done = run_git(path, "ls-files", "--error-unmatch", "--", "uv.lock")
@@ -149,6 +153,7 @@ def check_lock(path: Path) -> CheckResult:
 
 
 def check_ci(path: Path) -> CheckResult:
+    """Require at least one YAML workflow in `.github/workflows/`."""
     workflows = path / ".github" / "workflows"
     if workflows.is_dir() and any(
         p.suffix in (".yml", ".yaml") for p in workflows.iterdir() if p.is_file()
@@ -158,6 +163,7 @@ def check_ci(path: Path) -> CheckResult:
 
 
 def check_dependabot(path: Path) -> CheckResult:
+    """Require `.github/dependabot.yml` (or `.yaml`)."""
     github = path / ".github"
     if (github / "dependabot.yml").is_file() or (github / "dependabot.yaml").is_file():
         return CheckResult("dependabot", Status.OK)
@@ -165,6 +171,7 @@ def check_dependabot(path: Path) -> CheckResult:
 
 
 def check_pre_commit(path: Path) -> CheckResult:
+    """Warn if `.pre-commit-config.yaml` is missing or its git hook is uninstalled."""
     if not (path / ".pre-commit-config.yaml").is_file():
         return CheckResult("pre-commit", Status.WARN, "no .pre-commit-config.yaml")
     hook = path / ".git" / "hooks" / "pre-commit"
@@ -217,7 +224,7 @@ def sibling_projects(repos: Sequence[Path], exclude: Path) -> dict[str, str]:
         except ValueError:
             continue
         if isinstance(name, str):
-            projects[_normalise(name)] = repo.name
+            projects[normalise_name(name)] = repo.name
     return projects
 
 
@@ -268,6 +275,7 @@ def imported_modules(line: str) -> list[str]:
 def check_standalone(
     path: Path, pyproject: dict[str, Any] | None, repos: Sequence[Path]
 ) -> CheckResult:
+    """Verify a standalone repo neither depends on nor imports any sibling repo."""
     packages = sibling_packages(repos, exclude=path)
     projects = sibling_projects(repos, exclude=path)
     hits: list[str] = []
@@ -292,6 +300,7 @@ def check_standalone(
 
 
 def check_repo(path: Path, repos: Sequence[Path]) -> RepoReport:
+    """Run all applicable convention checks against a single repository."""
     report = RepoReport(path.name)
     report.results.append(check_readme(path))
     try:
@@ -322,9 +331,7 @@ def check_repo(path: Path, repos: Sequence[Path]) -> RepoReport:
 def render_report(reports: list[RepoReport], color: bool = False) -> str:
     """One row per repo, one column per check, then every failure and warning."""
     paint_for = {Status.OK: GREEN, Status.FAIL: RED, Status.WARN: YELLOW}
-
-    def paint(text: str, code: str | None) -> str:
-        return f"\033[{code}m{text}\033[0m" if color and code else text
+    paint = make_painter(color)
 
     name_width = max([len("repo"), *(len(r.name) for r in reports)])
     widths = [max(len(c), len(Status.FAIL)) for c in CHECKS]
@@ -399,6 +406,7 @@ def check_conventions(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `check-conventions`."""
     parser = argparse.ArgumentParser(
         description="Check every sibling repo against the shared conventions."
     )
@@ -418,29 +426,25 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if shutil.which("git") is None:
-        print("check_conventions: git was not found on PATH", file=sys.stderr)
+        print("check-conventions: git was not found on PATH", file=sys.stderr)
         return 2
     if not args.root.is_dir():
-        print(f"check_conventions: {args.root} is not a folder", file=sys.stderr)
+        print(f"check-conventions: {args.root} is not a folder", file=sys.stderr)
         return 2
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio()
     try:
         report, code = check_conventions(
             args.root,
             names=args.repo,
-            # NO_COLOR applies only when set to a non-empty value.
-            color=sys.stdout.isatty()
-            and not args.json
-            and not os.environ.get("NO_COLOR"),
+            color=should_color(as_json=args.json),
             as_json=args.json,
         )
     except LookupError as exc:
-        print(f"check_conventions: {exc.args[0]}", file=sys.stderr)
+        print(f"check-conventions: {exc.args[0]}", file=sys.stderr)
         return 2
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f"check_conventions: {exc}", file=sys.stderr)
+        print(f"check-conventions: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130
