@@ -9,7 +9,7 @@ What was done across the repos in `C:\Repos`, why, and the git and tooling conce
 - [3. Git concepts explained](#3-git-concepts-explained)
 - [4. Python tooling concepts](#4-python-tooling-concepts)
 - [5. CI and GitHub concepts](#5-ci-and-github-concepts)
-- [6. The sync_repos.py script](#6-the-sync_repospy-script)
+- [6. The sync-repos script](#6-the-sync-repos-command)
 - [7. Cheat sheet](#7-cheat-sheet)
 
 ---
@@ -62,9 +62,9 @@ Dependabot opened four PRs straight away:
 - `appleboy/ssh-action` 1.0.3 to 1.2.5 in `maths-python`, `quant-finance` and `quant-finance-flash-cards`. These were merged one at a time, starting with flash-cards. Each deploy to EC2 and its health check passed.
 - `antlr4-python3-runtime` 4.11 to 4.13.2 in `maths-python`. This was **not merged**. SymPy's `parse_latex` only works with antlr4 4.11, and 4.13.2 raises `ImportError`, which would crash the Lagrange page. CI had gone green because no test touched `parse_latex`. The PR was closed, Dependabot was told to ignore the package, and `tests/test_lagrange_latex.py` now fails if the pin is broken.
 
-### 2.6 `sync_repos.py`
+### 2.6 `sync-repos`
 
-A script that checks all the repos for upstream changes and offers to pull. It lives in the new `repo-tools` repo. See [section 6](#6-the-sync_repospy-script).
+A script that checks all the repos for upstream changes and offers to pull. It lives in the new `repo-tools` repo. See [section 6](#6-the-sync-repos-command).
 
 ---
 
@@ -98,7 +98,7 @@ A script that checks all the repos for upstream changes and offers to pull. It l
 
 After a fetch, your branch and its upstream can differ:
 
-- **Behind N**: the remote has N commits you do not have. This is what `sync_repos.py` looks for.
+- **Behind N**: the remote has N commits you do not have. This is what `sync-repos` looks for.
 - **Ahead N**: you have N commits the remote does not.
 - **Diverged**: both, so each side has commits the other lacks.
 - **Up to date**: neither.
@@ -113,18 +113,18 @@ Suppose `main` has commits A-B and the remote has added C and D.
 - **Merge** (`git pull`, the default). If both sides have new commits, git creates a **merge commit** with two parents, joining the lines. History is truthful but fills up with merge commits.
 - **Rebase** (`git pull --rebase`). Git sets your local commits aside, moves to the remote's latest commit, then replays your commits on top of it. History stays a straight line. The replayed commits get **new hashes**, because their parent changed.
 
-The golden rule of rebasing: never rebase commits that other people already have, because rewriting them forces everyone else to reconcile. Rebasing your own unpushed commits onto the remote's new work is exactly the safe case, and `sync_repos.py` warns you when you have unpushed commits.
+The golden rule of rebasing: never rebase commits that other people already have, because rewriting them forces everyone else to reconcile. Rebasing your own unpushed commits onto the remote's new work is exactly the safe case, and `sync-repos` warns you when you have unpushed commits.
 
 For a solo repo that is only behind, `git pull`, `git pull --rebase` and `git pull --ff-only` all give the same result. `git config --global pull.rebase true` makes rebase the default.
 
 ### Conflicts and aborting
 
-A **conflict** happens when your commit and the incoming one change the same lines and git cannot decide which wins. A rebase stops partway and waits for you to resolve it. `git rebase --abort` abandons the rebase and puts the repo back exactly as it was. `sync_repos.py` does this automatically, so it never leaves a repo stuck mid-rebase.
+A **conflict** happens when your commit and the incoming one change the same lines and git cannot decide which wins. A rebase stops partway and waits for you to resolve it. `git rebase --abort` abandons the rebase and puts the repo back exactly as it was. `sync-repos` does this automatically, so it never leaves a repo stuck mid-rebase.
 
 ### Working tree, staging area, stash
 
 - The **working tree** is the files on disk. The **staging area** (index) is what `git add` prepares for the next commit. A **dirty** tree has uncommitted changes.
-- A rebase needs a clean tree. `git stash` shelves uncommitted changes temporarily. `sync_repos.py` skips dirty repos instead of stashing silently.
+- A rebase needs a clean tree. `git stash` shelves uncommitted changes temporarily. `sync-repos` skips dirty repos instead of stashing silently.
 
 ### Hooks
 
@@ -175,17 +175,17 @@ The commit messages end with a `Co-Authored-By:` line, a standard git trailer th
 
 ---
 
-## 6. The sync_repos.py script
+## 6. The sync-repos command
 
 It scans the repos next to it, fetches each one, shows the commits you are missing, and offers to `git pull --rebase`.
 
 ```bash
 cd C:\Repos\repo-tools
-uv run sync_repos.py              # fetch, report, then prompt per repo
-uv run sync_repos.py --check      # report only; exit 1 if any repo is behind
-uv run sync_repos.py --yes        # pull every eligible repo without asking
-uv run sync_repos.py --root PATH  # scan PATH instead of the parent folder
-uv run sync_repos.py --no-fetch   # compare against the last fetch
+uv run --project repo-tools sync-repos              # fetch, report, then prompt per repo
+uv run --project repo-tools sync-repos --check      # report only; exit 1 if any repo is behind
+uv run --project repo-tools sync-repos --yes        # pull every eligible repo without asking
+uv run --project repo-tools sync-repos --root PATH  # scan PATH instead of the parent folder
+uv run --project repo-tools sync-repos --no-fetch   # compare against the last fetch
 ```
 
 **Flow:** discover repos, then `git fetch --prune` in each in parallel, then report the commits you are behind by, then prompt `[y/N/a(ll)/q(uit)]`, then `git pull --rebase`, then print a summary.

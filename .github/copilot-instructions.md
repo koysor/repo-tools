@@ -43,24 +43,24 @@ Code lives under `src/repo_tools/`:
   `child_env`, `run_uv_sync`), and `workspace.py` (`render_workspace_claude`,
   `local_plugin_version`, `compare_versions`).
 - CLI modules (registered under `[project.scripts]` in `pyproject.toml`):
-  - `repo_status.py` (`repo-status`): read-only branch/upstream/working-tree
+  - `repo_tools/repo_status.py` (`repo-status`): read-only branch/upstream/working-tree
     status and optional `--ci` workflow status (`--fetch` updates remote refs).
-  - `sync_repos.py` (`sync-repos`): fetch/report/optional rebase onto the exact
+  - `repo_tools/sync_repos.py` (`sync-repos`): fetch/report/optional rebase onto the exact
     reported upstream commit, aborting conflicted rebases and skipping dirty
     repos unless `--autostash`.
-  - `sync_check.py` (`sync-check`): full workflow orchestrator invoked by thin
+  - `repo_tools/sync_check.py` (`sync-check`): full workflow orchestrator invoked by thin
     `sync-check.{sh,ps1,cmd}` wrappers.
-  - `check_all.py` (`check-all`): runs lint, format, type checks, and tests
+  - `repo_tools/check_all.py` (`check-all`): runs lint, format, type checks, and tests
     across Python sibling repos via `uv run --no-sync python -m <tool>`.
-  - `check_conventions.py` (`check-conventions`): checks sibling repos against
+  - `repo_tools/check_conventions.py` (`check-conventions`): checks sibling repos against
     `workspace/CLAUDE.md`.
-  - `check_leaks.py` (`check-leaks`): scans public repos (or `--staged` diff)
+  - `repo_tools/check_leaks.py` (`check-leaks`): scans public repos (or `--staged` diff)
     for accidental mentions of private sibling repo names.
-  - `clone_repos.py` (`clone-repos`): clones missing GitHub repos via `gh`.
-  - `doctor.py` (`doctor`): verifies local machine setup against `SETUP.md`.
-  - `review_prs.py` (`review-prs`): summarises open PRs and squash-merges
+  - `repo_tools/clone_repos.py` (`clone-repos`): clones missing GitHub repos via `gh`.
+  - `repo_tools/doctor.py` (`doctor`): verifies local machine setup against `SETUP.md`.
+  - `repo_tools/review_prs.py` (`review-prs`): summarises open PRs and squash-merges
     approved ones with `--match-head-commit`.
-  - `install_workspace.py` (`install-workspace`): copies `workspace/CLAUDE.md`
+  - `repo_tools/install_workspace.py` (`install-workspace`): copies `workspace/CLAUDE.md`
     to the parent folder and installs/updates the `koysor-skills` plugin.
 
 Keep CLI modules depending only on the shared modules, never on each other.

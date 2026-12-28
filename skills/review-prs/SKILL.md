@@ -1,6 +1,6 @@
 ---
 name: review-prs
-description: Review every open pull request across the sibling repos in the folder that holds the repo-tools clone, summarise each one from its diff, recommend whether to merge, ask the user which to merge, then squash-merge the approved ones with review_prs.py. Use when the user asks to review, triage, summarise or merge pending/open PRs or Dependabot updates across their repos.
+description: Review every open pull request across the sibling repos in the folder that holds the repo-tools clone, summarise each one from its diff, recommend whether to merge, ask the user which to merge, then squash-merge the approved ones with review-prs --merge. Use when the user asks to review, triage, summarise or merge pending/open PRs or Dependabot updates across their repos.
 ---
 
 # Review and merge open pull requests

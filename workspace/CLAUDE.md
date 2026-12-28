@@ -17,7 +17,7 @@ To set up a new machine, or update one (tools, GitHub SSH sign-in, cloning every
 | `quant-finance-flash-cards` | Flask app serving Markdown flash cards as a knowledge graph | `quant-finance-flash-cards/CLAUDE.md` |
 | `repo-tools` | Package and CLI tools for checking and syncing all the sibling repos, machine setup, this file, and the shared `koysor-skills` Claude plugin | `repo-tools/README.md` |
 
-The table lists the public repos only. `repo-tools` is public, so private repos are described in `CLAUDE.private.md` in the repos folder, which is not in git; `install_workspace.py` appends it to the copy of this file when it exists. Follow the guidance file of the repo you are working in; it takes precedence over this file.
+The table lists the public repos only. `repo-tools` is public, so private repos are described in `CLAUDE.private.md` in the repos folder, which is not in git; `install-workspace` appends it to the copy of this file when it exists. Follow the guidance file of the repo you are working in; it takes precedence over this file.
 
 ## Shared conventions
 
@@ -93,9 +93,9 @@ claude plugin validate .                        # plugin and marketplace manifes
 uvx --from shellcheck-py shellcheck sync-check.sh
 ```
 
-- Layout: `src/repo_tools/` holds the installable package (shared helpers `cli.py`, `git.py`, `gh.py`, `pyproject.py`, `workspace.py`, plus the 10 CLI modules exposed as console scripts in `pyproject.toml`); `sync-check.{ps1,cmd,sh}` (thin wrappers around `sync_check.py`); `workspace/CLAUDE.md` (the source of this file); `skills/` plus `.claude-plugin/{plugin,marketplace}.json` (the `koysor-skills` plugin, whose root is the repo root). Bump `version` in `plugin.json` whenever a skill changes, or `claude plugin update` will not pick it up.
+- Layout: `src/repo_tools/` holds the installable package (shared helpers `cli.py`, `git.py`, `gh.py`, `pyproject.py`, `workspace.py`, plus the 10 CLI modules exposed as console scripts in `pyproject.toml`); `sync-check.{ps1,cmd,sh}` (thin wrappers around `repo_tools.sync_check`); `workspace/CLAUDE.md` (the source of this file); `skills/` plus `.claude-plugin/{plugin,marketplace}.json` (the `koysor-skills` plugin, whose root is the repo root). Bump `version` in `plugin.json` whenever a skill changes, or `claude plugin update` will not pick it up.
 - `.gitattributes` keeps `.ps1`/`.cmd` CRLF and `.sh` LF; `sync-check.sh` is committed executable (`git update-index --chmod=+x` on Windows).
 - Shared subprocess, discovery, workspace, and CLI helpers live in `repo_tools.{cli,git,gh,pyproject,workspace}`; CLI modules depend only on those shared modules, never on one another.
 - Tests for `review_prs` fake `gh` with a callable, tests for `install_workspace` fake `claude`, and tests for `check_all` fake `uv`, so they need no network, GitHub login or Claude Code install.
 - Tests build throwaway local bare remotes and clones, so they need no network.
-- The ruff rule set is pinned deliberately in `pyproject.toml` because ruff is unpinned in CI. The subprocess wrappers (`git.py`, `gh.py`, `pyproject.py`, `check_all.py`, `install_workspace.py`) carry targeted `noqa` comments for the subprocess rules (S603, S607) instead of a blanket ignore.
+- The ruff rule set is pinned deliberately in `pyproject.toml` because ruff is unpinned in CI. The modules that call git, gh, uv or claude (`git.py`, `gh.py`, `pyproject.py`, `check_all.py`, `doctor.py`, `install_workspace.py`, `sync_check.py`) carry targeted `noqa` comments for the subprocess rules (S603, S607) instead of a blanket ignore.
