@@ -17,12 +17,9 @@
    this checkout.  --check fails when they differ; --update lists the plugins
    again afterwards and warns if the installed version is still older (usually
    a version bump that has not been pushed to koysor/repo-tools yet).
-
-Standard library only.
 """
 
 import argparse
-import io
 import json
 import shutil
 import subprocess
@@ -31,40 +28,34 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from sync_repos import add_root_argument
-
-SOURCE = Path(__file__).resolve().parent / "workspace" / "CLAUDE.md"
-PRIVATE = "CLAUDE.private.md"
-HEADER = (
-    "<!-- Copied from repo-tools/workspace/CLAUDE.md by repo-tools/"
-    "install_workspace.py. Edit that file, not this copy. -->\n\n"
+from .cli import add_root_argument, configure_utf8_stdio, last_line
+from .workspace import (
+    MARKETPLACE,
+    MARKETPLACE_SOURCE,
+    PLUGIN,
+    PLUGIN_MANIFEST,
+    WORKSPACE_HEADER,
+    WORKSPACE_PRIVATE,
+    WORKSPACE_SOURCE,
+    compare_versions,
+    local_plugin_version,
+    render_workspace_claude,
 )
 
-PLUGIN_MANIFEST = Path(__file__).resolve().parent / ".claude-plugin" / "plugin.json"
-MARKETPLACE_SOURCE = "koysor/repo-tools"
-MARKETPLACE = "repo-tools"
-PLUGIN = "koysor-skills@repo-tools"
+SOURCE = WORKSPACE_SOURCE
+PRIVATE = WORKSPACE_PRIVATE
+HEADER = WORKSPACE_HEADER
 CLAUDE_TIMEOUT = 180
 
 ClaudeRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
+rendered = render_workspace_claude
+local_version = local_plugin_version
+_compare = compare_versions
+
 
 class ClaudeError(Exception):
     """A claude CLI command failed."""
-
-
-def rendered(source: Path = SOURCE, private: Path | None = None) -> str:
-    """Return the text the copy in the repos folder should contain.
-
-    `private`, when it exists, is appended after the shared guidance.
-    """
-    text = HEADER + source.read_text(encoding="utf-8")
-    if private is not None and private.is_file():
-        extra = private.read_text(encoding="utf-8").strip()
-        if extra:
-            note = f"<!-- Appended from {PRIVATE}, which is not in git. -->"
-            text = f"{text.rstrip()}\n\n{note}\n\n{extra}\n"
-    return text
 
 
 def install(root: Path, *, check: bool, source: Path = SOURCE) -> int:
@@ -79,7 +70,7 @@ def install(root: Path, *, check: bool, source: Path = SOURCE) -> int:
         return 0
     if check:
         state = "missing" if current is None else "out of date"
-        print(f"{target} is {state}; run install_workspace.py to update it")
+        print(f"{target} is {state}; run install-workspace to update it")
         return 1
 
     if current is not None:
@@ -96,6 +87,7 @@ def claude_runner(executable: str) -> ClaudeRunner:
     """Return a runner for the claude CLI at executable, which never prompts."""
 
     def run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        """Execute `claude` with `args`, stdin closed, and a bounded timeout."""
         return subprocess.run(  # noqa: S603 - fixed argv, no shell
             [executable, *args],
             capture_output=True,
@@ -109,11 +101,6 @@ def claude_runner(executable: str) -> ClaudeRunner:
     return run
 
 
-def _last_line(done: subprocess.CompletedProcess[str]) -> str:
-    lines = (done.stderr or done.stdout).strip().splitlines()
-    return lines[-1] if lines else f"exit status {done.returncode}"
-
-
 def _invoke(claude: ClaudeRunner, args: Sequence[str]) -> str:
     """Run a claude command; return its stdout or raise ClaudeError."""
     try:
@@ -121,7 +108,7 @@ def _invoke(claude: ClaudeRunner, args: Sequence[str]) -> str:
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ClaudeError(f"claude {' '.join(args)}: {error}") from error
     if done.returncode != 0:
-        raise ClaudeError(f"claude {' '.join(args)}: {_last_line(done)}")
+        raise ClaudeError(f"claude {' '.join(args)}: {last_line(done)}")
     return done.stdout
 
 
@@ -141,50 +128,19 @@ def _json(claude: ClaudeRunner, args: Sequence[str]) -> list[dict[str, Any]]:
     return data if isinstance(data, list) else []
 
 
-def local_version(manifest: Path = PLUGIN_MANIFEST) -> str | None:
-    """Return the plugin version in this checkout's plugin.json, or None."""
-    try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return None
-    version = data.get("version") if isinstance(data, dict) else None
-    return version if isinstance(version, str) else None
-
-
-def _version_key(version: str) -> tuple[int, ...] | None:
-    try:
-        return tuple(int(part) for part in version.split("."))
-    except ValueError:
-        return None
-
-
-def _compare(installed: str | None, local: str | None) -> int | None:
-    """Compare versions: -1 installed is older, 0 same, 1 newer, None unknown.
-
-    Two different versions that do not both parse as dotted numbers count as
-    older, so they are treated as needing an update.
-    """
-    if installed is None or local is None:
-        return None
-    if installed == local:
-        return 0
-    old, new = _version_key(installed), _version_key(local)
-    if old is None or new is None:
-        return -1
-    return (old > new) - (old < new)
-
-
 def _installed_version(plugin: dict[str, Any]) -> str | None:
+    """Return the installed plugin's version string, or None if missing."""
     version = plugin.get("version")
     return version if isinstance(version, str) else None
 
 
 def _find_plugin(claude: ClaudeRunner) -> dict[str, Any] | None:
+    """Return the metadata dict for `PLUGIN` from `claude plugin list --json`."""
     plugins = _json(claude, ["plugin", "list", "--json"])
     return next((p for p in plugins if p.get("id") == PLUGIN), None)
 
 
-RUN_UPDATE = "run install_workspace.py --update"
+RUN_UPDATE = "run install-workspace --update"
 NOT_PUSHED = f"has the version bump been pushed to {MARKETPLACE_SOURCE}?"
 
 
@@ -245,8 +201,7 @@ def setup_plugin(
             ]
             if missing or plugin is None:
                 print(
-                    f"Missing {' and '.join(missing)}; "
-                    "run install_workspace.py to install"
+                    f"Missing {' and '.join(missing)}; run install-workspace to install"
                 )
                 return 1
             _report_installed(plugin)
@@ -282,11 +237,12 @@ def setup_plugin(
             print(f"{PLUGIN} is already at {after}")
         return _report_version(plugin, local, stale_hint=NOT_PUSHED, stale_status=1)
     except ClaudeError as error:
-        print(f"install_workspace: {error}", file=sys.stderr)
+        print(f"install-workspace: {error}", file=sys.stderr)
         return 2
 
 
 def _report_installed(plugin: dict[str, Any]) -> None:
+    """Print installation scope, version, and enabled state for `plugin`."""
     version = plugin.get("version", "?")
     scope = plugin.get("scope", "?")
     if plugin.get("enabled", True):
@@ -299,6 +255,7 @@ def _report_installed(plugin: dict[str, Any]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `install-workspace`."""
     parser = argparse.ArgumentParser(
         description="Set up this machine: copy workspace/CLAUDE.md into the folder "
         "holding the repos and install the koysor-skills plugin."
@@ -323,11 +280,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     # The claude CLI prints symbols such as a check mark, which a cp1252
     # console (Windows, piped output) cannot encode.
-    for stream in (sys.stdout, sys.stderr):
-        if isinstance(stream, io.TextIOWrapper):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio(include_stderr=True)
     if not args.root.is_dir():
-        print(f"install_workspace: {args.root} is not a directory", file=sys.stderr)
+        print(f"install-workspace: {args.root} is not a directory", file=sys.stderr)
         return 2
 
     status = install(args.root, check=args.check)

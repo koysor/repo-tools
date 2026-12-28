@@ -2,15 +2,13 @@
 
 Scans the parent directory of this repo (or --root) for git repos, fetches each
 one, summarises the commits it is missing, asks before rebasing, then summarises
-what happened.  Standard library only, so `uv run sync_repos.py` just works.
+what happened.
 
 Needs git >= 2.21 (`%as` date format).
 """
 
 import argparse
 import enum
-import io
-import os
 import shutil
 import subprocess
 import sys
@@ -19,31 +17,35 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEPENDENCY_FILES = ("pyproject.toml", "uv.lock")
-FIELD_SEP = "\x1f"
-GIT_TIMEOUT = 30
-FETCH_TIMEOUT = 60
-REBASE_TIMEOUT = 300
-UV_SYNC_TIMEOUT = 300
-
-UvRunner = Callable[[Path], str | None]
-
-# Directories/files under .git that mean another operation owns the repo.
-OPERATION_MARKERS = (
-    ("rebase-merge", "rebase"),
-    ("rebase-apply", "rebase"),
-    ("MERGE_HEAD", "merge"),
-    ("CHERRY_PICK_HEAD", "cherry-pick"),
-    ("REVERT_HEAD", "revert"),
-    ("BISECT_LOG", "bisect"),
+from .cli import (
+    BOLD,
+    YELLOW,
+    Choice,
+    add_root_argument,
+    configure_utf8_stdio,
+    last_line,
+    make_painter,
+    should_color,
 )
+from .git import (
+    DEPENDENCY_FILES,
+    FIELD_SEP,
+    Commit,
+    RepoError,
+    fetch_prune,
+    git_out,
+    in_progress_operation,
+    run_git,
+    select_repos,
+)
+from .pyproject import UvRunner, run_uv_sync
 
-
-class RepoError(Exception):
-    """A git command we depend on failed, so the repo's state is unknown."""
+REBASE_TIMEOUT = 300
 
 
 class Result(enum.StrEnum):
+    """Outcome of syncing or cleaning up a single repository."""
+
     UPDATED = "updated"
     DECLINED = "declined"
     SKIPPED = "skipped"
@@ -51,33 +53,10 @@ class Result(enum.StrEnum):
     FAILED = "failed"
 
 
-class Choice(enum.Enum):
-    YES = enum.auto()
-    NO = enum.auto()
-    QUIT = enum.auto()
-
-
-@dataclass(frozen=True, slots=True)
-class Commit:
-    sha: str
-    date: str
-    author: str
-    subject: str
-
-    @classmethod
-    def parse(cls, line: str) -> Commit:
-        """Parse a `%h<sep>%as<sep>%an<sep>%s` line.
-
-        git_out strips its output and str.strip() treats the separator as
-        whitespace, so a commit with an empty subject arrives one field short.
-        """
-        fields = line.split(FIELD_SEP, 3)
-        fields += [""] * (4 - len(fields))
-        return cls(*fields)
-
-
 @dataclass(slots=True)
 class RepoState:
+    """Fetched git state and incoming commits for one sibling repository."""
+
     path: Path
     branch: str | None = None  # None means detached HEAD
     upstream: str | None = None
@@ -97,10 +76,12 @@ class RepoState:
 
     @property
     def name(self) -> str:
+        """Directory name of the repository."""
         return self.path.name
 
     @property
     def diverged(self) -> bool:
+        """Whether both local and upstream have commits the other lacks."""
         return self.ahead > 0 and self.behind > 0
 
     @property
@@ -123,6 +104,8 @@ class RepoState:
 
 @dataclass(slots=True)
 class Outcome:
+    """Result of rebasing or cleaning up one repository."""
+
     name: str
     result: Result
     detail: str = ""
@@ -135,119 +118,8 @@ class Outcome:
     uv_sync_error: str | None = None
 
 
-def run_git(
-    path: Path, *args: str, timeout: float | None = GIT_TIMEOUT
-) -> subprocess.CompletedProcess[str]:
-    """Run git in `path` without any way to prompt the user.
-
-    stdin is closed, GIT_TERMINAL_PROMPT is off, and the child gets its own
-    session so it has no controlling terminal: ssh passphrase and host-key
-    prompts fail instead of fighting the interactive prompt for the tty.
-    """
-    return subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", *args],  # noqa: S607 - git is looked up on PATH on purpose
-        cwd=path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-        timeout=timeout,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
-
-
-def git_out(path: Path, *args: str) -> str:
-    """Stdout of a git command that must succeed; RepoError otherwise."""
-    done = run_git(path, *args)
-    if done.returncode != 0:
-        lines = done.stderr.strip().splitlines()
-        reason = lines[-1] if lines else f"exit status {done.returncode}"
-        raise RepoError(f"git {args[0]} failed: {reason}")
-    return done.stdout.strip()
-
-
-def discover_repos(root: Path) -> list[Path]:
-    """Return the child directories of `root` that are git repos."""
-    return sorted(p for p in root.iterdir() if p.is_dir() and (p / ".git").exists())
-
-
-def select_repos(
-    root: Path,
-    names: Sequence[str] = (),
-    discover: Callable[[Path], list[Path]] | None = None,
-) -> list[Path]:
-    """Return discovered git repos in `root`, optionally filtered by `names`.
-
-    Raises LookupError when `names` asks for a repo that is not in `root`.
-    """
-    repos = (discover or discover_repos)(root)
-    if not names:
-        return repos
-    known = {p.name: p for p in repos}
-    missing = [n for n in names if n not in known]
-    if missing:
-        raise LookupError(f"no git repo named {', '.join(missing)} in {root}")
-    return [known[n] for n in dict.fromkeys(names)]
-
-
-def run_uv_sync(path: Path, timeout: float = UV_SYNC_TIMEOUT) -> str | None:
-    """Run `uv sync` in `path`; return None on success or the failure reason."""
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in ("VIRTUAL_ENV", "FORCE_COLOR", "CLICOLOR_FORCE")
-    }
-    env["NO_COLOR"] = "1"
-    try:
-        done = subprocess.run(
-            ["uv", "sync"],  # noqa: S607 - uv is looked up on PATH on purpose
-            cwd=path,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            timeout=timeout,
-            env=env,
-        )
-    except subprocess.TimeoutExpired:
-        return f"timed out after {timeout:g}s"
-    except OSError as exc:
-        return str(exc)
-    if done.returncode == 0:
-        return None
-    lines = (done.stderr or done.stdout).strip().splitlines()
-    return lines[-1] if lines else f"exit status {done.returncode}"
-
-
-def in_progress_operation(path: Path) -> str | None:
-    """Name the rebase/merge/cherry-pick/... that is mid-flight in `path`."""
-    git_dir = Path(git_out(path, "rev-parse", "--absolute-git-dir"))
-    for marker, operation in OPERATION_MARKERS:
-        if (git_dir / marker).exists():
-            return operation
-    return None
-
-
-def fetch_prune(path: Path) -> str | None:
-    """Fetch `path` from its remotes; return why that failed, or None on success.
-
-    --prune rewrites remote-tracking refs, even for read-only callers.
-    """
-    try:
-        fetched = run_git(path, "fetch", "--prune", timeout=FETCH_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return f"timed out after {FETCH_TIMEOUT}s"
-    if fetched.returncode == 0:
-        return None
-    lines = fetched.stderr.strip().splitlines()
-    return lines[-1] if lines else "unknown error"
-
-
 def _default_branch(path: Path) -> str | None:
+    """Guess a repository's default branch from `origin/HEAD`, `main`, or `master`."""
     sym = run_git(path, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
     if sym.returncode == 0:
         ref = sym.stdout.strip()
@@ -264,6 +136,7 @@ def _default_branch(path: Path) -> str | None:
 
 
 def _inspect(state: RepoState, fetch: bool) -> None:
+    """Populate branch, upstream, ahead/behind, and incoming commits on `state`."""
     path = state.path
     if fetch:
         state.fetch_error = fetch_prune(path)
@@ -372,11 +245,10 @@ def pull_rebase(state: RepoState, autostash: bool = False) -> Outcome:
                     old=short_old,
                     new=short_old,
                 )
-            lines = (rebased.stderr or rebased.stdout).strip().splitlines()
             return Outcome(
                 state.name,
                 Result.FAILED,
-                lines[-1] if lines else "git rebase failed",
+                last_line(rebased),
                 old=short_old,
             )
         new = git_out(path, "rev-parse", "--short", "HEAD")
@@ -406,12 +278,7 @@ def cleanup_gone_branch(state: RepoState) -> Outcome:
     try:
         checkout = run_git(path, "checkout", target)
         if checkout.returncode != 0:
-            lines = (checkout.stderr or checkout.stdout).strip().splitlines()
-            return Outcome(
-                state.name,
-                Result.FAILED,
-                lines[-1] if lines else f"git checkout {target} failed",
-            )
+            return Outcome(state.name, Result.FAILED, last_line(checkout))
         # Fast-forward target branch if possible so merged branches can be deleted with -d.
         run_git(path, "merge", "--ff-only", "@{u}")
         deleted = run_git(path, "branch", "-d", old_branch)
@@ -448,9 +315,7 @@ def _abort_rebase_quietly(path: Path) -> None:
 
 def render_report(states: list[RepoState], color: bool = False) -> str:
     """Describe every repo: incoming commits first, then anything needing attention."""
-
-    def paint(text: str, code: str) -> str:
-        return f"\033[{code}m{text}\033[0m" if color else text
+    paint = make_painter(color)
 
     lines: list[str] = []
     for state in (s for s in states if s.behind and not s.problem):
@@ -465,7 +330,7 @@ def render_report(states: list[RepoState], color: bool = False) -> str:
             paint(
                 f"{state.name}  [{state.branch}]  {state.behind} commit{plural} "
                 f"behind {state.upstream}{suffix}",
-                "1",
+                BOLD,
             )
         )
         lines.extend(
@@ -477,7 +342,7 @@ def render_report(states: list[RepoState], color: bool = False) -> str:
 
     attention = [(s, s.problem) for s in states if s.problem]
     if attention:
-        lines.append(paint("Needs attention:", "33"))
+        lines.append(paint("Needs attention:", YELLOW))
         lines.extend(f"  {s.name}: {reason}" for s, reason in attention)
         lines.append("")
 
@@ -527,6 +392,7 @@ def _ask_choice(
     assume_yes: bool,
     pull_all: bool,
 ) -> tuple[Choice, bool]:
+    """Prompt for `[y/N/a(ll)/q(uit)]` unless `assume_yes` or `pull_all` is set."""
     if assume_yes or pull_all:
         return Choice.YES, pull_all
     try:
@@ -681,24 +547,8 @@ def sync(
     return 1 if failed else 0
 
 
-DEFAULT_ROOT = Path(__file__).resolve().parent.parent
-
-
-def add_root_argument(parser: argparse.ArgumentParser) -> None:
-    """Add --root [PATH]; a bare --root means the default (the parent of repo-tools)."""
-    parser.add_argument(
-        "--root",
-        type=Path,
-        nargs="?",
-        const=DEFAULT_ROOT,
-        default=DEFAULT_ROOT,
-        metavar="PATH",
-        help="directory containing the repos (default, or with no PATH: "
-        "the parent of this repo)",
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `sync-repos`."""
     parser = argparse.ArgumentParser(
         description="Check sibling git repos for upstream changes and offer to rebase."
     )
@@ -741,14 +591,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if shutil.which("git") is None:
-        print("sync_repos: git was not found on PATH", file=sys.stderr)
+        print("sync-repos: git was not found on PATH", file=sys.stderr)
         return 2
     if args.uv_sync and shutil.which("uv") is None:
-        print("sync_repos: uv was not found on PATH", file=sys.stderr)
+        print("sync-repos: uv was not found on PATH", file=sys.stderr)
         return 2
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio()
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     try:
         return sync(
@@ -760,11 +609,10 @@ def main(argv: list[str] | None = None) -> int:
             autostash=args.autostash,
             uv_sync=args.uv_sync,
             cleanup_gone=args.cleanup_gone,
-            # NO_COLOR applies only when set to a non-empty value.
-            color=interactive and not os.environ.get("NO_COLOR"),
+            color=should_color(),
         )
     except LookupError as exc:
-        print(f"sync_repos: {exc.args[0]}", file=sys.stderr)
+        print(f"sync-repos: {exc.args[0]}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

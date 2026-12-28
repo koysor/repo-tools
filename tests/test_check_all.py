@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from check_all import (
+from repo_tools.check_all import (
     STEPS,
     RepoResult,
     Status,
@@ -14,13 +14,13 @@ from check_all import (
     check_all,
     check_repo,
     default_command,
-    dependency_names,
     main,
     plan,
     python_repos,
     render_report,
     step_list,
 )
+from repo_tools.pyproject import dependency_names
 
 RUFF_PYTEST = """\
 [project]
@@ -391,7 +391,7 @@ def test_main_rejects_bad_jobs(capsys):
 
 
 def test_child_env_drops_virtual_env(monkeypatch):
-    from check_all import child_env
+    from repo_tools.pyproject import child_env
 
     monkeypatch.setenv("VIRTUAL_ENV", "/elsewhere/.venv")
     monkeypatch.setenv("FORCE_COLOR", "1")
@@ -402,7 +402,7 @@ def test_child_env_drops_virtual_env(monkeypatch):
 
 def test_real_uv_runs_in_the_repo(root):
     """One end-to-end call through real uv, if it is installed."""
-    from check_all import run_uv
+    from repo_tools.check_all import run_uv
 
     if not __import__("shutil").which("uv"):
         pytest.skip("uv not installed")

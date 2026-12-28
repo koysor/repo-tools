@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from clone_repos import RemoteRepo, clone_missing, remote_repos, uses_ssh
-from review_prs import GhError
+from repo_tools.clone_repos import RemoteRepo, clone_missing, remote_repos, uses_ssh
+from repo_tools.gh import GhError
 
 
 def git(path: Path, *args: str) -> str:

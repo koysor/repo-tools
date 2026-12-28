@@ -75,7 +75,7 @@ Run these in order, from the repos folder.
 2. **Sync the repos.** First see what is behind:
 
    ```bash
-   uv run --project repo-tools repo-tools/sync_repos.py --check --root .
+   uv run --project repo-tools sync-repos --check --root .
    ```
 
    Then run `.\repo-tools\sync-check.cmd -Yes` (Windows) or `repo-tools/sync-check.sh --yes` (Linux). It rebases local commits onto incoming ones without asking, so **ask the person** first if any repo has local work.
@@ -86,10 +86,10 @@ Run these in order, from the repos folder.
 
 Skip this on a first machine. Otherwise, on the old machine, from the repos folder:
 
-1. **Make sure everything is pushed.** `uv run --project repo-tools repo-tools/repo_status.py --fetch --root .` must report every repo as clean, with no unpushed commits and no stashes. Commit and push, or deliberately drop, anything it lists.
+1. **Make sure everything is pushed.** `uv run --project repo-tools repo-status --fetch --root .` must report every repo as clean, with no unpushed commits and no stashes. Commit and push, or deliberately drop, anything it lists.
 2. **Find local-only files.** In each repo, `git status --ignored --short` lists ignored files. Most are rebuildable (`.venv`, caches); copy anything that is not, such as a `.env` file or local data.
 3. **Copy the files no git repo holds:**
-   - `CLAUDE.private.md` in the repos folder, if it exists: guidance about private repos that `install_workspace.py` appends to the repos folder's `CLAUDE.md`.
+   - `CLAUDE.private.md` in the repos folder, if it exists: guidance about private repos that `install-workspace` appends to the repos folder's `CLAUDE.md`.
    - Claude Code's memory for the repos folder: `~/.claude/projects/<folder named after the repos path>/memory/`. On the new machine it goes in the folder named after the new path (for example `C--Repos` for `C:\Repos`, `-home-<user>-repos` for `~/repos`), which appears once Claude Code has been opened there.
 
 ## 2. Install the core tools
@@ -217,7 +217,7 @@ The repos run their CI on GitHub Actions and are maintained through pull request
 
 | Tool | Needed? | What it is for | Install |
 |---|---|---|---|
-| **gh** (GitHub CLI) | Required | Pull requests (`gh pr create`, `gh pr checks --watch`, `gh pr merge --squash`), Actions runs (`gh run list`, `gh run watch`, `gh run view --log-failed`, `gh workflow run` for manual-only workflows), and the GitHub side of `clone_repos.py`, `review_prs.py` and `repo_status.py --ci` | Step 2 |
+| **gh** (GitHub CLI) | Required | Pull requests (`gh pr create`, `gh pr checks --watch`, `gh pr merge --squash`), Actions runs (`gh run list`, `gh run watch`, `gh run view --log-failed`, `gh workflow run` for manual-only workflows), and the GitHub side of `clone-repos`, `review-prs` and `repo-status --ci` | Step 2 |
 | **uvx** (comes with uv) | Required | Runs Python CLIs on demand with nothing to install: `uvx pre-commit`, `uvx --from shellcheck-py shellcheck`, `uvx ruff` | Step 2 |
 | **jq** | Optional | Filtering JSON from `gh ... --json`; gh's own `-q` covers most uses | Windows `winget install --id jqlang.jq -e`; Linux `sudo apt install -y jq` |
 | **actionlint** | Optional | Lints `.github/workflows/*.yml` before pushing, catching mistakes that would otherwise only show up as a failed run | Windows `winget install --id rhysd.actionlint -e`; Linux: the release binary from [rhysd/actionlint](https://github.com/rhysd/actionlint/releases) |
@@ -324,22 +324,22 @@ gh repo clone koysor/repo-tools
 From the repos folder:
 
 ```bash
-uv run --project repo-tools repo-tools/clone_repos.py --root . --yes
+uv run --project repo-tools clone-repos --root . --yes
 ```
 
-`clone_repos.py` lists the owner's repos with `gh repo list koysor` (archived repos and forks left out), clones each missing one next to repo-tools using SSH, and never touches a repo that is already there. GitHub only lists the private repos the signed-in account can see, so one command covers both cases: with access, everything is cloned; without it, the public repos are.
+`clone-repos` lists the owner's repos with `gh repo list koysor` (archived repos and forks left out), clones each missing one next to repo-tools using SSH, and never touches a repo that is already there. GitHub only lists the private repos the signed-in account can see, so one command covers both cases: with access, everything is cloned; without it, the public repos are.
 
-**Check:** `uv run --project repo-tools repo-tools/clone_repos.py --root . --check` says every repo is cloned.
+**Check:** `uv run --project repo-tools clone-repos --root . --check` says every repo is cloned.
 
 ## 8. Build every virtual environment
 
 ```bash
-uv run --project repo-tools repo-tools/check_all.py --root .
+uv run --project repo-tools check-all --root .
 ```
 
 For each repo with a `pyproject.toml`, this runs `uv sync --locked`, which creates `.venv` with the Python version the repo asks for and exactly the packages in `uv.lock`. Then it runs lint, format, type checks and tests, and prints one pass/fail table. A first run takes a few minutes while packages download.
 
-On Windows each `.venv` gets a `Scripts\` folder of `.exe` launchers. If Windows Application Control blocks one (`os error 4551`), run the tool as a module instead: `uv run python -m pytest` rather than `uv run pytest`. `check_all.py` already does this.
+On Windows each `.venv` gets a `Scripts\` folder of `.exe` launchers. If Windows Application Control blocks one (`os error 4551`), run the tool as a module instead: `uv run python -m pytest` rather than `uv run pytest`, or `uv run --project repo-tools python -m repo_tools.<module>`. `check-all` already does this for checks.
 
 **Check:** every cell of the table says `pass` or `-` (a step that does not apply to that repo), and the exit code is 0.
 
@@ -352,12 +352,12 @@ If the person has not signed in to Claude Code yet, **ask them to run** `claude`
 If you copied `CLAUDE.private.md` from the old machine in step 1, put it in the repos folder first. Then, from the repos folder:
 
 ```bash
-uv run --project repo-tools repo-tools/install_workspace.py --update
+uv run --project repo-tools install-workspace --update
 ```
 
 This writes the repos folder's `CLAUDE.md` (the shared guidance for working across the repos) and installs the `koysor-skills` Claude Code plugin at user scope. See [README.md](README.md#machine-setup-install_workspacepy) for details. Put back the Claude Code memory folder from step 1 too, if you copied it.
 
-**Check:** `uv run --project repo-tools repo-tools/install_workspace.py --check` exits 0.
+**Check:** `uv run --project repo-tools install-workspace --check` exits 0.
 
 ## 10. Per-repo extras
 
@@ -386,12 +386,12 @@ Run these from the repos folder. Each one proves a different part of the setup:
 | Command | Proves | Expect |
 |---|---|---|
 | `.\repo-tools\sync-check.cmd -Yes` (Windows) or `repo-tools/sync-check.sh --yes` (Linux) | Every repo cloned, fetched and up to date; workspace and plugin current | Every line `[ok]` |
-| `uv run --project repo-tools repo-tools/check_conventions.py --root .` | Each repo follows the shared conventions | Exit 0 |
-| `uv run --project repo-tools repo-tools/repo_status.py --root . --ci` | gh can read every repo's GitHub Actions results | All clean; CI passing |
-| `uv run --project repo-tools repo-tools/review_prs.py --check --root .` | gh can read every repo's pull requests and checks | Runs without a "Needs attention" error (open PRs are fine) |
+| `uv run --project repo-tools check-conventions --root .` | Each repo follows the shared conventions | Exit 0 |
+| `uv run --project repo-tools repo-status --root . --ci` | gh can read every repo's GitHub Actions results | All clean; CI passing |
+| `uv run --project repo-tools review-prs --check --root .` | gh can read every repo's pull requests and checks | Runs without a "Needs attention" error (open PRs are fine) |
 | `git -C repo-tools push --dry-run` | Pushing works over SSH without a password | `Everything up-to-date` |
 
-Then report to the person in a short table: the tools and versions installed, how many repos were cloned, the `check_all.py` result, and anything skipped or left for them to do.
+Then report to the person in a short table: the tools and versions installed, how many repos were cloned, the `check-all` result, and anything skipped or left for them to do.
 
 ## Troubleshooting
 

@@ -24,28 +24,35 @@ interpreter.  That skips the tool's .exe launcher in .venv/Scripts, which
 Windows Application Control can block.  Any other command runs as written.
 
 Nothing is fixed or committed.  `uv sync --locked` does bring each repo's
-.venv in line with its lock file, as `uv run` would.  Standard library only,
-so `uv run check_all.py` just works.
+.venv in line with its lock file, as `uv run` would.
 """
 
 import argparse
 import enum
-import io
 import json
-import os
-import re
 import shutil
 import subprocess
 import sys
 import time
-import tomllib
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sync_repos import add_root_argument, run_git, select_repos
+from .cli import (
+    BOLD,
+    GREEN,
+    RED,
+    add_root_argument,
+    configure_utf8_stdio,
+    make_painter,
+    non_negative_int,
+    positive_int,
+    should_color,
+)
+from .git import run_git, select_repos
+from .pyproject import child_env, dependency_names, read_pyproject
 
 STEPS = ("lint", "format", "types", "tests")
 DEFAULT_TIMEOUT = 900
@@ -60,15 +67,12 @@ MODULE_TOOLS = frozenset(
     {"black", "flake8", "isort", "mypy", "pylint", "pytest", "ruff", "ty"}
 )
 
-RED = "31"
-GREEN = "32"
-YELLOW = "33"
-BOLD = "1"
-
 Runner = Callable[[Path, Sequence[str], float], subprocess.CompletedProcess[str]]
 
 
 class Status(enum.StrEnum):
+    """Outcome status for a single check-all step."""
+
     PASS = "pass"
     FAIL = "FAIL"
     SKIP = "-"  # not applicable to this repo, or switched off
@@ -78,6 +82,8 @@ class Status(enum.StrEnum):
 
 @dataclass(slots=True)
 class StepResult:
+    """Result of executing (or skipping) one step in a repo."""
+
     step: str
     status: Status
     command: list[str] = field(default_factory=list)
@@ -88,51 +94,34 @@ class StepResult:
 
 @dataclass(slots=True)
 class RepoResult:
+    """Aggregated step results and runtime for a single sibling repo."""
+
     path: Path
     results: list[StepResult] = field(default_factory=list)
     seconds: float = 0.0
 
     @property
     def name(self) -> str:
+        """Directory name of the repository."""
         return self.path.name
 
     def get(self, step: str) -> StepResult | None:
+        """Return the result for `step`, or None if it was not run."""
         return next((r for r in self.results if r.step == step), None)
 
     @property
     def failed(self) -> bool:
+        """Whether any step exited with a non-zero test/check failure."""
         return any(r.status is Status.FAIL for r in self.results)
 
     @property
     def errored(self) -> bool:
+        """Whether any step could not be executed (timeout, missing tool, bad config)."""
         return any(r.status is Status.ERROR for r in self.results)
 
 
-_REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
-
-
-def _normalise(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
-def dependency_names(pyproject: dict[str, Any]) -> set[str]:
-    """Every package named in dependencies, optional-dependencies and groups."""
-    project = pyproject.get("project", {})
-    requirements: list[Any] = list(project.get("dependencies", []))
-    for extra in project.get("optional-dependencies", {}).values():
-        requirements += extra
-    for group in pyproject.get("dependency-groups", {}).values():
-        requirements += group  # {include-group = ...} entries are skipped below
-    names = set()
-    for requirement in requirements:
-        if isinstance(requirement, str) and (
-            match := _REQUIREMENT_NAME.match(requirement)
-        ):
-            names.add(_normalise(match[1]))
-    return names
-
-
 def _has_tests(path: Path, pyproject: dict[str, Any]) -> bool:
+    """Return True if the repo has a `tests/` directory or pytest `testpaths`."""
     pytest_config = pyproject.get("tool", {}).get("pytest", {}).get("ini_options", {})
     return bool(pytest_config.get("testpaths")) or (path / "tests").is_dir()
 
@@ -198,22 +187,6 @@ def as_module(command: Sequence[str]) -> list[str]:
     return list(command)
 
 
-def child_env() -> dict[str, str]:
-    """Environment for uv in another repo.
-
-    VIRTUAL_ENV is dropped: when this script runs under `uv run` it points at
-    repo-tools' own .venv, which uv would otherwise warn about in every repo.
-    Colour is off because the output is captured.
-    """
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in ("VIRTUAL_ENV", "FORCE_COLOR", "CLICOLOR_FORCE")
-    }
-    env["NO_COLOR"] = "1"
-    return env
-
-
 def run_uv(
     path: Path, args: Sequence[str], timeout: float
 ) -> subprocess.CompletedProcess[str]:
@@ -236,6 +209,7 @@ def run_uv(
 def _execute(
     step: str, uv_args: list[str], path: Path, run: Runner, timeout: float
 ) -> StepResult:
+    """Run one `uv` command and map exit codes/exceptions into a `StepResult`."""
     start = time.monotonic()
     result = StepResult(step, Status.PASS, command=["uv", *uv_args])
     try:
@@ -272,11 +246,11 @@ def check_repo(
     start = time.monotonic()
     repo = RepoResult(path)
     try:
-        pyproject = tomllib.loads((path / "pyproject.toml").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        repo.results.append(
-            StepResult("sync", Status.ERROR, detail=f"pyproject.toml: {exc}")
-        )
+        pyproject = read_pyproject(path)
+        if pyproject is None:
+            raise ValueError("missing pyproject.toml")
+    except ValueError as exc:
+        repo.results.append(StepResult("sync", Status.ERROR, detail=str(exc)))
         repo.results += [StepResult(s, Status.NOT_RUN) for s in steps]
         return repo
 
@@ -336,6 +310,7 @@ def python_repos(root: Path, names: Sequence[str] = ()) -> tuple[list[Path], lis
 
 
 def _tail(text: str, lines: int) -> list[str]:
+    """Return the last `lines` lines of `text`, or all lines when `lines == 0`."""
     body = text.rstrip().splitlines()
     return body[-lines:] if lines else body
 
@@ -350,9 +325,7 @@ def render_report(
     """One row per repo, then the output of every failed or errored step."""
     columns = ["sync", *steps]
     paint_for = {Status.PASS: GREEN, Status.FAIL: RED, Status.ERROR: RED}
-
-    def paint(text: str, code: str | None) -> str:
-        return f"\033[{code}m{text}\033[0m" if color and code else text
+    paint = make_painter(color)
 
     name_width = max([len("repo"), *(len(r.name) for r in repos)])
     widths = [max(len(c), len(Status.NOT_RUN)) for c in columns]
@@ -460,6 +433,7 @@ def check_all(
         return 0
 
     def one(path: Path) -> RepoResult:
+        """Check one repository and emit an optional progress line."""
         result = check_repo(path, steps, run, timeout, no_sync=no_sync)
         if progress:
             verdict = (
@@ -492,21 +466,8 @@ def step_list(text: str) -> list[str]:
     return [s for s in STEPS if s in chosen]
 
 
-def positive_int(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"must be 1 or more, not {value}")
-    return value
-
-
-def non_negative_int(text: str) -> int:
-    value = int(text)
-    if value < 0:
-        raise argparse.ArgumentTypeError(f"must be 0 or more, not {value}")
-    return value
-
-
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `check-all`."""
     parser = argparse.ArgumentParser(
         description="Run lint, format, type checks and tests in every sibling repo."
     )
@@ -562,11 +523,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for tool in ("uv", *(["git"] if args.dirty else [])):
         if shutil.which(tool) is None:
-            print(f"check_all: {tool} was not found on PATH", file=sys.stderr)
+            print(f"check-all: {tool} was not found on PATH", file=sys.stderr)
             return 2
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio()
     try:
         return check_all(
             args.root,
@@ -578,10 +538,7 @@ def main(argv: list[str] | None = None) -> int:
             dirty_only=args.dirty,
             no_sync=args.no_sync,
             as_json=args.json,
-            # NO_COLOR applies only when set to a non-empty value.
-            color=sys.stdout.isatty()
-            and not args.json
-            and not os.environ.get("NO_COLOR"),
+            color=should_color(as_json=args.json),
             progress=(
                 (lambda text: print(text, end="", file=sys.stderr, flush=True))
                 if not args.json and sys.stderr.isatty()
@@ -589,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
     except LookupError as exc:
-        print(f"check_all: {exc.args[0]}", file=sys.stderr)
+        print(f"check-all: {exc.args[0]}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

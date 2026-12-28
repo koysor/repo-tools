@@ -1,5 +1,7 @@
 # Repo maintenance guide
 
+> **Historical note:** This guide captures the initial maintenance pass when `repo-tools` held only `sync_repos.py` at the root. For current commands, package layout (`src/repo_tools/`), and console entrypoints, see [../README.md](../README.md).
+
 What was done across the repos in `C:\Repos`, why, and the git and tooling concepts behind it.
 
 - [1. The repos](#1-the-repos)

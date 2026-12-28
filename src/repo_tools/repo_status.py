@@ -5,16 +5,12 @@ for each one, the branch, how far it is ahead of or behind its upstream, the
 staged, unstaged, untracked and conflicted files, stashes, any operation left
 half-finished, and the last commit.  With --ci it also shows the latest GitHub
 Actions run of each workflow on each repo's branch, using the `gh` CLI.
-Standard library only, so `uv run repo_status.py` just works.
 
-Reuses the git plumbing from sync_repos.py and the gh plumbing from
-review_prs.py.  Needs git >= 2.21 (`%as` date format); --ci needs `gh`, logged in.
+Needs git >= 2.21 (`%as` date format); --ci needs `gh`, logged in.
 """
 
 import argparse
-import io
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -24,12 +20,23 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from review_prs import GhError, GhRunner, gh_json, repo_slug, run_gh
-from sync_repos import (
+from .cli import (
+    BOLD,
+    GREEN,
+    RED,
+    YELLOW,
+    Painter,
+    add_root_argument,
+    configure_utf8_stdio,
+    make_painter,
+    non_negative_int,
+    should_color,
+)
+from .gh import GhError, GhRunner, gh_json, repo_slug, run_gh
+from .git import (
     FIELD_SEP,
     Commit,
     RepoError,
-    add_root_argument,
     discover_repos,
     fetch_prune,
     git_out,
@@ -42,16 +49,13 @@ DEFAULT_MAX_FILES = 10
 CI_RUN_LIMIT = 50  # recent runs scanned for the latest one of each workflow
 CI_FIELDS = "workflowName,status,conclusion,headSha,url,createdAt,event"
 
-BOLD = "1"
-RED = "31"
-GREEN = "32"
-YELLOW = "33"
-
 PASSING_CONCLUSIONS = ("success", "skipped", "neutral")
 
 
 @dataclass(frozen=True, slots=True)
 class WorkflowRun:
+    """Summary of a single GitHub Actions workflow run."""
+
     workflow: str
     status: str  # queued, in_progress, completed, ...
     conclusion: str  # success, failure, cancelled, ... ("" until completed)
@@ -60,6 +64,7 @@ class WorkflowRun:
 
     @classmethod
     def from_gh(cls, data: dict[str, Any]) -> WorkflowRun:
+        """Build a `WorkflowRun` from a `gh run list --json` object."""
         return cls(
             workflow=data.get("workflowName") or "unnamed workflow",
             status=(data.get("status") or "").lower(),
@@ -82,6 +87,8 @@ class WorkflowRun:
 
 @dataclass(slots=True)
 class CiStatus:
+    """Latest run per GitHub Actions workflow for one repository branch."""
+
     runs: list[WorkflowRun] = field(default_factory=list)  # latest per workflow
 
     @property
@@ -130,6 +137,8 @@ def ci_status(path: Path, branch: str, gh: GhRunner) -> CiStatus:
 
 @dataclass(slots=True)
 class RepoStatus:
+    """Git working-tree, branch/upstream, and optional CI state for one repo."""
+
     path: Path
     branch: str | None = None  # None means detached HEAD
     upstream: str | None = None
@@ -153,10 +162,12 @@ class RepoStatus:
 
     @property
     def name(self) -> str:
+        """Directory name of the repository."""
         return self.path.name
 
     @property
     def dirty(self) -> bool:
+        """Whether there are staged, unstaged, untracked, or conflicted files."""
         return bool(self.staged or self.unstaged or self.untracked or self.conflicted)
 
     @property
@@ -177,6 +188,7 @@ class RepoStatus:
 
     @property
     def ci_failing(self) -> bool:
+        """Whether CI was checked and at least one workflow is failing."""
         return self.ci is not None and self.ci.outcome == "failing"
 
 
@@ -235,6 +247,7 @@ def parse_porcelain(status: RepoStatus, output: str) -> None:
 
 
 def _inspect_ci(status: RepoStatus, gh: GhRunner) -> None:
+    """Populate `ci`, `ci_note`, or `ci_error` on `status` when possible."""
     if status.branch is None:
         status.ci_note = "detached HEAD"
         return
@@ -255,6 +268,7 @@ def _inspect_ci(status: RepoStatus, gh: GhRunner) -> None:
 
 
 def _inspect(status: RepoStatus, fetch: bool) -> None:
+    """Populate git branch, file, stash, operation, and commit fields on `status`."""
     path = status.path
     if fetch:
         status.fetch_error = fetch_prune(path)
@@ -343,9 +357,8 @@ def _section(title: str, entries: list[str], max_files: int) -> list[str]:
     return lines
 
 
-def _render_repo(
-    status: RepoStatus, max_files: int, paint: Callable[[str, str], str]
-) -> list[str]:
+def _render_repo(status: RepoStatus, max_files: int, paint: Painter) -> list[str]:
+    """Render status lines for one dirty, ahead/behind, or mid-operation repo."""
     branch = status.branch or "detached HEAD"
     lines = [paint(f"{status.name}  [{branch}]  {_relation(status)}", BOLD)]
     if status.operation:
@@ -374,9 +387,7 @@ OUTCOME_COLORS = {
 }
 
 
-def _render_ci(
-    statuses: list[RepoStatus], paint: Callable[[str, str], str]
-) -> list[str]:
+def _render_ci(statuses: list[RepoStatus], paint: Painter) -> list[str]:
     """One line per repo with its overall CI outcome; failures get their URLs."""
     checked = [s for s in statuses if s.ci is not None or s.ci_note]
     if not checked:
@@ -398,7 +409,8 @@ def _render_ci(
             if label != "passing"
         )
         if outcome == "passing":
-            detail = f"{len(status.ci.runs)} workflows"
+            count = len(status.ci.runs)
+            detail = f"{count} workflow" if count == 1 else f"{count} workflows"
         # Path filters mean not every workflow runs on every commit, so only
         # flag the case where nothing at all has run on the pushed commit.
         not_run_on_head = bool(
@@ -477,9 +489,7 @@ def render_report(
     dirty_only: bool = False,
 ) -> str:
     """Describe every repo with something to do, CI, problems, then clean repos."""
-
-    def paint(text: str, code: str) -> str:
-        return f"\033[{code}m{text}\033[0m" if color else text
+    paint = make_painter(color)
 
     lines: list[str] = []
     for status in statuses:
@@ -552,15 +562,8 @@ def status_all(
     return 0 if all(s.clean for s in statuses) else 1
 
 
-def non_negative_int(text: str) -> int:
-    """argparse type: reject negative counts instead of misreading them."""
-    value = int(text)
-    if value < 0:
-        raise argparse.ArgumentTypeError(f"must be 0 or more, not {value}")
-    return value
-
-
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for `repo-status`."""
     parser = argparse.ArgumentParser(
         description="Show detailed git status for sibling git repos."
     )
@@ -605,11 +608,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for tool in ("git", *(["gh"] if args.ci else [])):
         if shutil.which(tool) is None:
-            print(f"repo_status: {tool} was not found on PATH", file=sys.stderr)
+            print(f"repo-status: {tool} was not found on PATH", file=sys.stderr)
             return 2
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    configure_utf8_stdio()
     try:
         return status_all(
             args.root,
@@ -617,15 +619,12 @@ def main(argv: list[str] | None = None) -> int:
             dirty_only=args.dirty,
             as_json=args.json,
             fetch=args.fetch,
-            # NO_COLOR applies only when set to a non-empty value.
-            color=sys.stdout.isatty()
-            and not args.json
-            and not os.environ.get("NO_COLOR"),
+            color=should_color(as_json=args.json),
             max_files=args.max_files,
             gh=run_gh if args.ci else None,
         )
     except LookupError as exc:
-        print(f"repo_status: {exc.args[0]}", file=sys.stderr)
+        print(f"repo-status: {exc.args[0]}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

@@ -5,16 +5,14 @@ from pathlib import Path
 
 import pytest
 
-import sync_repos
-from sync_repos import (
-    FIELD_SEP,
-    Choice,
-    Commit,
+from repo_tools import cli, sync_repos
+from repo_tools import git as git_helpers
+from repo_tools.cli import Choice
+from repo_tools.git import FIELD_SEP, Commit, discover_repos, in_progress_operation
+from repo_tools.sync_repos import (
     Outcome,
     Result,
     decide,
-    discover_repos,
-    in_progress_operation,
     inspect_repo,
     pull_rebase,
     render_report,
@@ -72,13 +70,14 @@ def collect():
 
 def fail_git(monkeypatch, command: str, returncode=128, stderr="fatal: boom"):
     """Make one git subcommand fail while everything else runs for real."""
-    real = sync_repos.run_git
+    real = git_helpers.run_git
 
     def fake(path, *args, **kwargs):
         if args[0] == command:
             return subprocess.CompletedProcess(args, returncode, "", stderr)
         return real(path, *args, **kwargs)
 
+    monkeypatch.setattr(git_helpers, "run_git", fake)
     monkeypatch.setattr(sync_repos, "run_git", fake)
 
 
@@ -144,13 +143,14 @@ def test_fetch_failure_is_reported_not_raised(world):
 
 def test_fetch_timeout_is_a_fetch_error(world, monkeypatch):
     _, alpha, _ = world
-    real = sync_repos.run_git
+    real = git_helpers.run_git
 
     def fake(path, *args, **kwargs):
         if args[0] == "fetch":
             raise subprocess.TimeoutExpired(args, 1)
         return real(path, *args, **kwargs)
 
+    monkeypatch.setattr(git_helpers, "run_git", fake)
     monkeypatch.setattr(sync_repos, "run_git", fake)
     assert "timed out" in (inspect_repo(alpha).problem or "")
 
@@ -190,13 +190,14 @@ def test_exception_in_one_repo_does_not_hide_the_others(world, tmp_path, monkeyp
     root, _, other = world
     beta = add_beta(root, tmp_path)
     push_from_other(other)
-    real = sync_repos.run_git
+    real = git_helpers.run_git
 
     def fake(path, *args, **kwargs):
         if path.name == "alpha":
             raise OSError("boom")
         return real(path, *args, **kwargs)
 
+    monkeypatch.setattr(git_helpers, "run_git", fake)
     monkeypatch.setattr(sync_repos, "run_git", fake)
     lines, out = collect()
     assert sync(root, check=True, out=out) == 2
@@ -482,31 +483,42 @@ def test_main_reports_missing_git(world, capsys, monkeypatch):
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        ([], sync_repos.DEFAULT_ROOT),
-        (["--root"], sync_repos.DEFAULT_ROOT),
-        (["--root", "--check"], sync_repos.DEFAULT_ROOT),
+        ([], cli.DEFAULT_ROOT),
+        (["--root"], cli.DEFAULT_ROOT),
+        (["--root", "--check"], cli.DEFAULT_ROOT),
         (["--root", "elsewhere"], Path("elsewhere")),
     ],
 )
 def test_root_argument_value_is_optional(argv, expected):
     parser = argparse.ArgumentParser()
-    sync_repos.add_root_argument(parser)
+    cli.add_root_argument(parser)
     parser.add_argument("--check", action="store_true")
     assert parser.parse_args(argv).root == expected
 
 
 def test_default_root_is_parent_of_repo_tools():
-    assert Path(sync_repos.__file__).resolve().parent.parent == sync_repos.DEFAULT_ROOT
+    assert Path(cli.__file__).resolve().parents[2] == cli.REPO_ROOT
+    assert Path(cli.__file__).resolve().parents[3] == cli.DEFAULT_ROOT
 
 
-@pytest.mark.parametrize("module", ["sync_repos", "repo_status", "review_prs"])
+@pytest.mark.parametrize(
+    "module",
+    ["repo_tools.sync_repos", "repo_tools.repo_status", "repo_tools.review_prs"],
+)
 def test_every_script_accepts_bare_root(module, monkeypatch):
     """A bare --root parses in each script and scans the default root."""
     script = importlib.import_module(module)
     seen = []
-    monkeypatch.setattr(script, "discover_repos", lambda root: seen.append(root) or [])
+
+    def fake_discover(root):
+        seen.append(root)
+        return []
+
+    monkeypatch.setattr(git_helpers, "discover_repos", fake_discover)
+    if hasattr(script, "discover_repos"):
+        monkeypatch.setattr(script, "discover_repos", fake_discover)
     monkeypatch.setattr(script.shutil, "which", lambda _: "found")
-    if module == "review_prs":
+    if module == "repo_tools.review_prs":
         monkeypatch.setattr(
             script,
             "run_gh",
@@ -514,7 +526,7 @@ def test_every_script_accepts_bare_root(module, monkeypatch):
         )
     monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
     assert script.main(["--root"]) == 0
-    assert seen == [sync_repos.DEFAULT_ROOT]
+    assert seen == [cli.DEFAULT_ROOT]
 
 
 def test_commit_parse_tolerates_stripped_empty_subject():

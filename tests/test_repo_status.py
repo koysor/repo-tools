@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from repo_status import (
+from repo_tools.cli import non_negative_int
+from repo_tools.repo_status import (
     CiStatus,
     RepoStatus,
     WorkflowRun,
     inspect_repo,
     latest_per_workflow,
     main,
-    non_negative_int,
     parse_porcelain,
     render_report,
     status_all,
@@ -344,7 +344,7 @@ def test_passing_ci_keeps_a_clean_exit(github_repo):
         status_all(github_repo.parent, gh=FakeGh([run_data(sha=head)]), out=out.append)
         == 0
     )
-    assert "alpha  passing  1 workflows" in out[0]
+    assert "alpha  passing  1 workflow" in out[0]
 
 
 def test_ci_without_a_run_on_the_pushed_commit_is_noted(github_repo):
@@ -387,7 +387,7 @@ def test_detached_head_skips_ci(github_repo):
 
 
 def test_main_needs_gh_for_ci(monkeypatch, capsys):
-    import repo_status
+    import repo_tools.repo_status as repo_status
 
     real_which = repo_status.shutil.which
     monkeypatch.setattr(

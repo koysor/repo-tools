@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from check_conventions import (
+from repo_tools.check_conventions import (
     Status,
     check_conventions,
     check_python,
@@ -155,6 +155,14 @@ def test_missing_requires_python_fails(tmp_path):
     assert check_python(tmp_path, {"project": {}}).status is Status.FAIL
 
 
+def test_unreadable_python_version_fails_cleanly(tmp_path):
+    (tmp_path / ".python-version").write_bytes(b"\xff\xfe")
+    pyproject = {"project": {"requires-python": "==3.14.2"}}
+    result = check_python(tmp_path, pyproject)
+    assert result.status is Status.FAIL
+    assert "cannot read .python-version" in result.detail
+
+
 def test_unreadable_pyproject_fails(tmp_path):
     path = make_repo(tmp_path, "app")
     (path / "pyproject.toml").write_text("not [valid toml")
@@ -261,7 +269,7 @@ def test_only_standalone_repos_get_the_check(workspace):
 
 
 def test_render_report_lists_problems():
-    from check_conventions import CheckResult, RepoReport
+    from repo_tools.check_conventions import CheckResult, RepoReport
 
     reports = [
         RepoReport("app", [CheckResult("readme", Status.FAIL, "no README.md")]),
