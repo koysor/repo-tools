@@ -8,7 +8,7 @@ It is written for an agent such as Claude Code to follow step by step, with a pe
 
 | | |
 |---|---|
-| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`), GitHub Copilot (CLI and VS Code), GitHub Desktop (Windows) and GitKraken (Linux) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`), GitHub Copilot (CLI and VS Code), GitHub Desktop (Windows), GitKraken (Linux) and the Claude desktop app (Windows; Linux is beta) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
 | **Time** | About 20–30 minutes, most of it downloads |
 | **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
 | **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
@@ -44,6 +44,7 @@ Run these in order, from the repos folder.
    winget upgrade --id GitHub.cli -e
    winget upgrade --id astral-sh.uv -e
    winget upgrade --id Microsoft.VisualStudioCode -e
+   winget upgrade --id Anthropic.Claude -e
    claude update          # if installed with winget: winget upgrade --id Anthropic.ClaudeCode -e
    agy update             # Google Antigravity CLI
    copilot update         # GitHub Copilot CLI
@@ -52,7 +53,7 @@ Run these in order, from the repos folder.
    Linux:
 
    ```bash
-   sudo apt update && sudo apt install --only-upgrade -y git gh code antigravity-app
+   sudo apt update && sudo apt install --only-upgrade -y git gh code antigravity-app claude-desktop
    uv self update
    claude update
    agy update             # Google Antigravity CLI
@@ -104,6 +105,7 @@ winget install --id astral-sh.uv -e --source winget     # uv
 irm https://claude.ai/install.ps1 | iex                 # Claude Code (or: winget install Anthropic.ClaudeCode)
 winget install --id Microsoft.VisualStudioCode -e --source winget   # VS Code
 winget install --id T3Tools.T3Code -e --source winget   # T3 Code desktop app
+winget install --id Anthropic.Claude -e --source winget # Claude desktop app (x64 and ARM64; from Anthropic's installer)
 irm https://antigravity.google/cli/install.ps1 | iex    # Google Antigravity CLI (agy), into %LOCALAPPDATA%\agy\bin
 winget install GitHub.Copilot -e --source winget        # GitHub Copilot CLI (copilot)
 ```
@@ -166,6 +168,18 @@ sudo apt install -y ~/Downloads/gitkraken-amd64.deb
 
 GitKraken is the Git GUI for Linux. GitHub Desktop has no official Linux build, so Linux uses GitKraken instead. GitKraken does not publish a checksum for its `.deb`, so the download comes straight from the URL above. To upgrade, run the same commands again.
 
+```bash
+# Claude desktop app (beta; Debian and Ubuntu, x86_64 or arm64), from Anthropic's apt repository.
+# Updates arrive through apt upgrade. Needs Ubuntu 22.04+ or Debian 12+.
+sudo apt install -y curl gnupg
+sudo curl -fsSLo /usr/share/keyrings/claude-desktop-archive-keyring.asc https://downloads.claude.ai/claude-desktop/key.asc
+gpg --show-keys /usr/share/keyrings/claude-desktop-archive-keyring.asc   # the only fingerprint must be 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" | sudo tee /etc/apt/sources.list.d/claude-desktop.list
+sudo apt update && sudo apt install -y claude-desktop
+```
+
+The app does not update itself, so `apt upgrade` is how it stays current. Its Cowork feature also needs KVM: `sudo usermod -aG kvm $USER`, then log out and back in. Cowork is optional for this setup. Non-Debian distributions are not covered by this guide.
+
 GitHub Copilot in VS Code is built into current VS Code builds, so there is nothing to install there. Installing the marketplace copy of Copilot Chat over a newer built-in one fails with a downgrade error, which is expected.
 
 The CLI installer does nothing if `agy` is already present, so on a machine where it was installed earlier, run `agy update` instead.
@@ -182,7 +196,7 @@ uv python install 3.14
 
 uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
 
-**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version`, `copilot --version` and `dpkg -s gitkraken` (Linux) or the GitHub Desktop app (Windows) all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later).
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version`, `copilot --version` and `dpkg -s gitkraken` (Linux) or the GitHub Desktop app (Windows) all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later), and the Claude desktop app opens (Linux: `dpkg -s claude-desktop` succeeds; Windows: `winget list --id Anthropic.Claude -e` lists it).
 
 ## 3. CLI tools for GitHub workflows
 
@@ -318,7 +332,7 @@ On Windows each `.venv` gets a `Scripts\` folder of `.exe` launchers. If Windows
 
 ## 9. Set up the Claude Code workspace
 
-If the person has not signed in to Claude Code yet, **ask them to run** `claude` once and sign in.
+If the person has not signed in to Claude Code yet, **ask them to run** `claude` once and sign in. Also **ask the person** to launch **Claude** (from the Start menu on Windows, the application launcher on Linux, or `claude-desktop` in a terminal) and sign in to the desktop app.
 
 **Ask the person** to open T3 Code and check that Claude is enabled and signed in under **Settings → Providers**.
 
