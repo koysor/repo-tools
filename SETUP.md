@@ -8,7 +8,7 @@ It is written for an agent such as Claude Code to follow step by step, with a pe
 
 | | |
 |---|---|
-| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`), GitHub Copilot (CLI and VS Code), GitHub Desktop (Windows), GitKraken (Linux) and the Claude desktop app (Windows; Linux is beta) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
+| **End state** | git, GitHub CLI, uv, Python 3.14, Claude Code, VS Code, T3 Code, the Google Antigravity app (2.x), the Google Antigravity CLI (`agy`), GitHub Copilot (CLI and VS Code), AWS CLI (v2), GitHub Desktop (Windows), GitKraken (Linux) and the Claude desktop app (Windows; Linux is beta) installed; signed in to GitHub with an SSH key; every repo cloned side by side in one folder; every `.venv` built; lint, format, type checks and tests green |
 | **Time** | About 20–30 minutes, most of it downloads |
 | **What the person does** | Signs in to GitHub and Claude Code in the browser, answers two questions (passphrase, git identity), and approves any installer prompts |
 | **Which repos** | All of the owner's repos the signed-in GitHub account can see. With access to private repos they are cloned too; without it, only the public ones. Nothing in this guide changes between the two |
@@ -45,6 +45,7 @@ Run these in order, from the repos folder.
    winget upgrade --id astral-sh.uv -e
    winget upgrade --id Microsoft.VisualStudioCode -e
    winget upgrade --id Anthropic.Claude -e
+   winget upgrade --id Amazon.AWSCLI -e
    claude update          # if installed with winget: winget upgrade --id Anthropic.ClaudeCode -e
    agy update             # Google Antigravity CLI
    copilot update         # GitHub Copilot CLI
@@ -58,6 +59,7 @@ Run these in order, from the repos folder.
    claude update
    agy update             # Google Antigravity CLI
    copilot update         # GitHub Copilot CLI
+   # AWS CLI: download the zip again (see step 2) and run: sudo /tmp/aws/install --update
    ```
 
    Both:
@@ -94,6 +96,8 @@ Skip this on a first machine. Otherwise, on the old machine, from the repos fold
 
 **Sign in to Copilot** once the CLI is installed: **ask the person to run** `copilot login` (it opens a browser), and to sign in to Copilot in VS Code (Accounts menu or the Copilot icon). Both need the GitHub account that has a Copilot seat.
 
+**Sign in to AWS** only if the person uses AWS: **ask them to run** `aws login` (it opens a browser). The CLI does not need signing in for this repo setup, so skip this if they don't use AWS.
+
 **Check first:** `git --version` (2.21 or newer), `gh --version`, `uv --version`, `claude --version`, `code --version`, and whether T3 Code opens. Install only what is missing. On a machine with no desktop, skip VS Code and T3 Code.
 
 ### Windows
@@ -106,6 +110,7 @@ irm https://claude.ai/install.ps1 | iex                 # Claude Code (or: winge
 winget install --id Microsoft.VisualStudioCode -e --source winget   # VS Code
 winget install --id T3Tools.T3Code -e --source winget   # T3 Code desktop app
 winget install --id Anthropic.Claude -e --source winget # Claude desktop app (x64 and ARM64; from Anthropic's installer)
+winget install --id Amazon.AWSCLI -e --source winget    # AWS CLI v2
 irm https://antigravity.google/cli/install.ps1 | iex    # Google Antigravity CLI (agy), into %LOCALAPPDATA%\agy\bin
 winget install GitHub.Copilot -e --source winget        # GitHub Copilot CLI (copilot)
 ```
@@ -161,6 +166,14 @@ curl -fsSL https://gh.io/copilot-install | bash
 ```
 
 ```bash
+# AWS CLI v2, from AWS's official installer (x86_64; on ARM64 use awscli-exe-linux-aarch64.zip). Installs to /usr/local/aws-cli.
+sudo apt install -y unzip
+curl -fsSL -o /tmp/awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+unzip -q /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install
+rm -rf /tmp/aws /tmp/awscliv2.zip
+```
+
+```bash
 # GitKraken (official Linux .deb from GitKraken's release server), installed with apt
 curl -sL -o ~/Downloads/gitkraken-amd64.deb https://api.gitkraken.dev/releases/production/linux/x64/active/gitkraken-amd64.deb
 sudo apt install -y ~/Downloads/gitkraken-amd64.deb
@@ -196,7 +209,7 @@ uv python install 3.14
 
 uv manages Python itself; there is no separate Python installer. A repo that pins an exact version (`==3.14.N`) gets it downloaded automatically by `uv sync`.
 
-**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version`, `copilot --version` and `dpkg -s gitkraken` (Linux) or the GitHub Desktop app (Windows) all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later), and the Claude desktop app opens (Linux: `dpkg -s claude-desktop` succeeds; Windows: `winget list --id Anthropic.Claude -e` lists it).
+**Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version`, `copilot --version`, `aws --version` and `dpkg -s gitkraken` (Linux) or the GitHub Desktop app (Windows) all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later), and the Claude desktop app opens (Linux: `dpkg -s claude-desktop` succeeds; Windows: `winget list --id Anthropic.Claude -e` lists it).
 
 ## 3. CLI tools for GitHub workflows
 
