@@ -46,6 +46,7 @@ Run these in order, from the repos folder.
    winget upgrade --id Microsoft.VisualStudioCode -e
    winget upgrade --id Anthropic.Claude -e
    winget upgrade --id Amazon.AWSCLI -e
+   winget upgrade --id Docker.DockerDesktop -e   # only if Docker is installed
    claude update          # if installed with winget: winget upgrade --id Anthropic.ClaudeCode -e
    agy update             # Google Antigravity CLI
    copilot update         # GitHub Copilot CLI
@@ -55,6 +56,7 @@ Run these in order, from the repos folder.
 
    ```bash
    sudo apt update && sudo apt install --only-upgrade -y git gh code antigravity-app claude-desktop
+   sudo apt install --only-upgrade -y docker.io docker-buildx docker-compose-v2   # only if Docker is installed (Ubuntu packages)
    uv self update
    claude update
    agy update             # Google Antigravity CLI
@@ -211,6 +213,51 @@ uv manages Python itself; there is no separate Python installer. A repo that pin
 
 **Check:** `git --version` reports 2.21 or newer, and `gh --version`, `uv --version`, `uv python find 3.14`, `claude --version`, `code --version`, `agy --version`, `copilot --version`, `aws --version` and `dpkg -s gitkraken` (Linux) or the GitHub Desktop app (Windows) all succeed (`agy` reports 1.x or newer, `copilot` 1.x or newer), T3 Code opens, and the Google Antigravity app opens and shows version 2.x (Linux: `dpkg -s antigravity-app` shows `Version: 2.` or later), and the Claude desktop app opens (Linux: `dpkg -s claude-desktop` succeeds; Windows: `winget list --id Anthropic.Claude -e` lists it).
 
+### Docker (optional)
+
+Install Docker only to build and run a repo's container images on this machine. CI builds them otherwise, and nothing else in this guide needs it.
+
+**Check first:** if `docker run --rm hello-world`, `docker buildx version` and `docker compose version` all succeed, skip this section.
+
+#### Windows
+
+Docker Desktop runs containers in WSL 2 and includes Buildx and Compose. It needs hardware virtualisation turned on in the BIOS/UEFI. It is free for personal use, education and small businesses; larger companies need a paid subscription ([Docker's terms](https://docs.docker.com/subscription/desktop-license/)).
+
+**Ask the person** to run this in an administrator PowerShell, then restart the machine. If `wsl --status` already works, run `wsl --update` instead.
+
+```powershell
+wsl --install
+```
+
+Then:
+
+```powershell
+winget install --id Docker.DockerDesktop -e --source winget
+```
+
+**Ask the person** to start Docker Desktop, accept its terms and wait until it reports that the engine is running. Open a new terminal so that `docker` is on the `PATH`. If Docker Desktop was installed from a different administrator account, add the person's account to the `docker-users` group, then sign out and back in:
+
+```powershell
+net localgroup docker-users "$env:USERNAME" /add     # administrator PowerShell, with the person's user name
+```
+
+#### Linux (Ubuntu)
+
+Ubuntu's own packages are enough:
+
+```bash
+sudo apt update && sudo apt install -y docker.io docker-buildx docker-compose-v2
+sudo usermod -aG docker "$USER"
+```
+
+Then **ask the person to log out and back in**. The new group does not reach sessions that are already open, including Claude Code, T3 Code and VS Code, and until then `docker` fails with `permission denied while trying to connect to the docker API`.
+
+Members of the `docker` group effectively have root access to the machine. To avoid that, skip `usermod` and run `docker` with `sudo`.
+
+On Debian and other distributions, follow [Docker Engine for your distribution](https://docs.docker.com/engine/install/) instead, which also covers the Buildx and Compose plugins.
+
+**Check:** `docker run --rm hello-world` prints `Hello from Docker!`, and `docker buildx version` and `docker compose version` both succeed.
+
 ## 3. CLI tools for GitHub workflows
 
 The repos run their CI on GitHub Actions and are maintained through pull requests, so these command-line tools matter:
@@ -221,7 +268,7 @@ The repos run their CI on GitHub Actions and are maintained through pull request
 | **uvx** (comes with uv) | Required | Runs Python CLIs on demand with nothing to install: `uvx pre-commit`, `uvx --from shellcheck-py shellcheck`, `uvx ruff` | Step 2 |
 | **jq** | Optional | Filtering JSON from `gh ... --json`; gh's own `-q` covers most uses | Windows `winget install --id jqlang.jq -e`; Linux `sudo apt install -y jq` |
 | **actionlint** | Optional | Lints `.github/workflows/*.yml` before pushing, catching mistakes that would otherwise only show up as a failed run | Windows `winget install --id rhysd.actionlint -e`; Linux: the release binary from [rhysd/actionlint](https://github.com/rhysd/actionlint/releases) |
-| **Docker** | Optional | Only for building a repo's container images locally; CI builds them otherwise | Windows `winget install --id Docker.DockerDesktop -e`; Linux: [Docker Engine for your distribution](https://docs.docker.com/engine/install/) |
+| **Docker** | Optional | Only for building a repo's container images locally; CI builds them otherwise | [Step 2, Docker](#docker-optional) |
 
 **gh token scopes.** gh's token needs `repo`, `read:org` and `workflow`. **Without `workflow`, GitHub rejects any push that changes a file in `.github/workflows/`**, which includes merging Dependabot's GitHub Actions updates locally. gh asks for `repo` and `read:org` by default but not `workflow`, so the login command in the next step adds it with `--scopes workflow`. To add it to an existing login:
 
