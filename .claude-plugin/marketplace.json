@@ -8,7 +8,7 @@
     {
       "name": "koysor-skills",
       "source": "./",
-      "description": "Skills shared across the koysor sibling repos: reviewing open PRs and writing marimo notebooks"
+      "description": "Skills and agents shared across the koysor sibling repos: reviewing open PRs, writing marimo notebooks, and git commit helper"
     }
   ]
 }
