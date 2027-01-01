@@ -1,7 +1,7 @@
 {
   "name": "koysor-skills",
-  "version": "0.1.4",
-  "description": "Skills and agents shared across the koysor sibling repos: reviewing open PRs, writing marimo notebooks, and git commit helper",
+  "version": "0.2.0",
+  "description": "Skills and agents shared across the koysor sibling repos: reviewing open PRs, writing marimo notebooks, maintaining flash card sites, and git commit helper",
   "author": {
     "name": "Mohammed Koysor"
   }
