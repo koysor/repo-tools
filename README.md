@@ -295,6 +295,17 @@ This repo is also a Claude Code plugin marketplace. Skills in `skills/` are shar
 |---|---|
 | `koysor-skills:review-prs` | Reviews and merges open PRs across the sibling repos with `review-prs` |
 | `koysor-skills:marimo-helper` | Rules for marimo notebooks: unique globals, reactive dependencies, browser limits |
+| `koysor-skills:generate-card` | Writes a new card with its edges and links, and checks it |
+| `koysor-skills:generate-edges` | Adds concept links for a card that has few or none |
+| `koysor-skills:add-resources` | Adds website and video links to cards that have none |
+| `koysor-skills:validate-card` | Checks a card against the structure and authoring rules |
+| `koysor-skills:bulk-validate` | The same across a topic or the whole site |
+| `koysor-skills:validate-links` | Checks every link in `resources.json` |
+| `koysor-skills:review-card` | Reviews a card's content quality |
+| `koysor-skills:review-edges` | Audits `edges.json` |
+| `koysor-skills:find-duplicates` | Finds cards whose concepts overlap |
+| `koysor-skills:gap-analysis` | Finds poorly connected cards and missing concepts |
+| `koysor-skills:update-docs` | Updates the counts in the site's `README.md` |
 
 `install-workspace` installs it (see above). To do it by hand instead:
 
@@ -302,6 +313,8 @@ This repo is also a Claude Code plugin marketplace. Skills in `skills/` are shar
 claude plugin marketplace add koysor/repo-tools
 claude plugin install koysor-skills@repo-tools --scope user
 ```
+
+The flash card skills (`generate-card` to `update-docs`) work on any site built with [flash-cards](https://github.com/koysor/flash-cards). They take topics and headings from the site's `site.toml`, and its audience, language and sources from its `AUTHORING.md`, so they hold nothing about a particular site.
 
 To change a skill, edit it in `skills/`, bump `version` in `.claude-plugin/plugin.json`, commit and push, then pick it up on each machine with `uv run install-workspace --update` (or `sync-check`), which runs `claude plugin marketplace update repo-tools` and `claude plugin update koysor-skills@repo-tools`.
 

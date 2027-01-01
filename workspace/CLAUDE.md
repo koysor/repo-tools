@@ -12,9 +12,10 @@ To set up a new machine, or update one (tools, GitHub SSH sign-in, cloning every
 
 | Repo | What it is | Project guidance |
 |---|---|---|
+| `flash-cards` | Engine for static flash card sites: the app, static build, card checks and reusable deploy workflow. Holds no content | `flash-cards/CLAUDE.md` |
 | `maths-python` | Streamlit app of maths and statistics snippets, with `src/maths_lib` | `maths-python/CLAUDE.md` |
 | `quant-finance` | Four Streamlit apps on top of the `src/quant_finance` library | `quant-finance/CLAUDE.md` |
-| `quant-finance-flash-cards` | Flask app serving Markdown flash cards as a knowledge graph | `quant-finance-flash-cards/CLAUDE.md` |
+| `quant-finance-flash-cards` | Content of the quant flash card site: Markdown cards, their knowledge graph and settings, built and deployed with `flash-cards` | `quant-finance-flash-cards/CLAUDE.md` |
 | `repo-tools` | Package and CLI tools for checking and syncing all the sibling repos, machine setup, this file, and the shared `koysor-skills` Claude plugin | `repo-tools/README.md` |
 
 The table lists the public repos only. `repo-tools` is public, so private repos are described in `CLAUDE.private.md` in the repos folder, which is not in git; `install-workspace` appends it to the copy of this file when it exists. Follow the guidance file of the repo you are working in; it takes precedence over this file.
