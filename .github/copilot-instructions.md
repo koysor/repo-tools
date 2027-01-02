@@ -1,5 +1,9 @@
 # Copilot instructions
 
+## Public repository
+
+**`repo-tools` is a public repo. Never name, describe or reference a private sibling repo in anything committed to it:** code, tests, docs, examples and sample output, commit messages, and pull request titles and descriptions. Use public repos or made-up names (`app`, `lib`, `notes`) instead, and keep anything specific to a private repo in that repo or in `CLAUDE.private.md`. Check which repos are private with `gh repo list koysor --json name,visibility`.
+
 ## Commands
 
 The package uses only the Python standard library at runtime; packaging uses
