@@ -316,7 +316,7 @@ claude plugin install koysor-skills@repo-tools --scope user
 
 The flash card skills (`generate-card` to `update-docs`) work on any site built with [flash-cards](https://github.com/koysor/flash-cards). They take topics and headings from the site's `site.toml`, and its audience, language and sources from its `AUTHORING.md`, so they hold nothing about a particular site.
 
-To change a skill, edit it in `skills/`, bump `version` in `.claude-plugin/plugin.json`, commit and push, then pick it up on each machine with `uv run install-workspace --update` (or `sync-check`), which runs `claude plugin marketplace update repo-tools` and `claude plugin update koysor-skills@repo-tools`.
+To change a skill, edit it in `skills/`, bump `version` in `.claude-plugin/plugin.json`, commit and push, then pick it up on each machine with `uv run install-workspace --update` (or `sync-check`), which runs `claude plugin marketplace update repo-tools` and `claude plugin update koysor-skills@repo-tools`. CI fails a pull request that changes `skills/` or `agents/` without that bump (`check_plugin_version.py`), and validates the manifests.
 
 ## Development
 
